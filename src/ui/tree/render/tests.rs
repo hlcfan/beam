@@ -6,7 +6,7 @@ use gpui_kit::{
     ParentElement, Render, SharedString, Styled, Subscription, TestAppContext, VisualTestContext,
     Window, div, point, px, size,
 };
-use std::sync::mpsc::{channel, sync_channel};
+use std::sync::mpsc::sync_channel;
 use tokio::sync::oneshot;
 use ulid::Ulid;
 
@@ -17,18 +17,16 @@ struct RowHost {
 }
 
 impl Render for RowHost {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let row = TreeRowViewModel {
             id: self.request_id,
             kind: TreeNodeKind::Request,
             depth: 0,
             selected: false,
         };
-        div().w_64().child(
-            self.view
-                .read(cx)
-                .render_tree_row(&row, &self.view, cx),
-        )
+        div()
+            .w_64()
+            .child(self.view.read(cx).render_tree_row(&row, &self.view, cx))
     }
 }
 
@@ -42,7 +40,7 @@ fn request_row_action_keeps_accessibility_labels_without_tooltips(cx: &mut TestA
     let (cancel_tx, mut cancel_rx) = oneshot::channel();
     let (other_cancel_tx, mut other_cancel_rx) = oneshot::channel();
     let (command_tx, _commands) = sync_channel(32);
-    let (_events, event_rx) = channel();
+    let (_events, event_rx) = tokio::sync::mpsc::unbounded_channel();
     let (root, cx) = cx.add_window_view(move |window, cx| {
         let view = cx.new(|cx| {
             let mut view = BeamView::new(
@@ -229,6 +227,70 @@ fn request_row_action_keeps_accessibility_labels_without_tooltips(cx: &mut TestA
         .advance_clock(std::time::Duration::from_secs(1));
     draw(cx);
     assert!(!tooltip_visible(cx, &button_id));
+}
+
+#[gpui_kit::test]
+fn request_row_action_paints_its_own_hover_background(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let directory = tempfile::tempdir().expect("fixture directory");
+    let paths = BeamPaths::from_root(directory.path().to_path_buf());
+    let request_id = Ulid::new();
+    let (command_tx, _commands) = sync_channel(32);
+    let (_events, event_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (_root, cx) = cx.add_window_view(move |window, cx| {
+        let view = cx.new(|cx| {
+            BeamView::new(
+                AppShellState::default(),
+                vec![],
+                DataSyncRuntime {
+                    command_tx,
+                    event_rx,
+                },
+                paths,
+                window,
+                cx,
+            )
+        });
+        let host = cx.new(|cx| RowHost {
+            _observation: cx.observe(&view, |_, _, cx| cx.notify()),
+            view,
+            request_id,
+        });
+        Root::new(host, window, cx)
+    });
+    cx.simulate_resize(size(px(400.), px(200.)));
+    cx.update(|window, _| window.activate_window());
+    cx.update(|_, cx| cx.set_reduce_motion(true));
+    draw(cx);
+
+    let button_id = format!("tree-row-send-{request_id}");
+    let button = snapshot(cx, &button_id).bounds();
+    let row = snapshot(cx, &format!("tree-row-{request_id}")).bounds();
+
+    // Pointer on the row only: the button is revealed but not highlighted.
+    cx.simulate_mouse_move(row.origin, MouseButton::Left, Modifiers::default());
+    draw(cx);
+    assert!(!button_fill_is_secondary(cx, button));
+
+    // Pointer on the button: it paints the theme's secondary fill, which must
+    // stay distinct from the row's own hover tint.
+    cx.simulate_mouse_move(button.center(), MouseButton::Left, Modifiers::default());
+    draw(cx);
+    assert!(button_fill_is_secondary(cx, button));
+}
+
+fn button_fill_is_secondary(
+    cx: &mut VisualTestContext,
+    button: gpui_kit::Bounds<gpui_kit::Pixels>,
+) -> bool {
+    cx.update(|window, cx| {
+        let button = button.scale(window.scale_factor());
+        let secondary = cx.theme().secondary.into();
+        window
+            .painted_quads()
+            .iter()
+            .any(|quad| quad.bounds == button && quad.background == secondary)
+    })
 }
 
 fn draw(cx: &mut VisualTestContext) {

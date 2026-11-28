@@ -701,3 +701,6 @@ fn tree_row_action_variant(cx: &App) -> ButtonCustomVariant {
         .hover(theme.secondary)
         .active(theme.secondary_active)
 }
+
+#[cfg(test)]
+mod tests;
