@@ -126,7 +126,11 @@ pub fn run_app(
     workspace_paths: BeamPaths,
 ) {
     crate::tls::init_provider();
-    let app = gpui_kit::application().with_assets(Assets);
+    #[cfg(target_os = "linux")]
+    let app = gpui_kit::platform::linux(WindowingModes::X11);
+    #[cfg(not(target_os = "linux"))]
+    let app = gpui_kit::application();
+    let app = app.with_assets(Assets);
     app.run(move |cx| {
         gpui_kit::init(cx);
         #[cfg(not(target_family = "wasm"))]
