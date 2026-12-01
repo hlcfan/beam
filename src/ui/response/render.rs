@@ -214,10 +214,6 @@ impl BeamView {
             self.html_response_preview
                 .update(cx, |preview, cx| preview.release(cx));
         }
-        // The native webview paints above GPUI content, so hide it while a sheet is open.
-        let covered = window.has_active_sheet(cx);
-        self.html_response_preview
-            .update(cx, |preview, cx| preview.set_covered(covered, cx));
         match self.active_response_tab {
             ResponseTab::Body => {
                 if let Some(image) = self.response_image.clone() {

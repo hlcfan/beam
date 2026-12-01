@@ -12,7 +12,6 @@ pub(in crate::ui) struct HtmlResponsePreview {
     source: WeakEntity<EditorState>,
     webview: Option<Entity<WebView>>,
     loaded_html: Option<SharedString>,
-    covered: bool,
 }
 
 impl HtmlResponsePreview {
@@ -21,29 +20,6 @@ impl HtmlResponsePreview {
             source,
             webview: None,
             loaded_html: None,
-            covered: false,
-        }
-    }
-
-    /// Hides the native view while a GPUI overlay is open, since it paints above GPUI content.
-    /// The page stays loaded, so scroll position and state survive.
-    pub(in crate::ui) fn set_covered(&mut self, covered: bool, cx: &mut Context<Self>) {
-        if self.covered == covered {
-            return;
-        }
-        self.covered = covered;
-        self.apply_visibility(cx);
-        cx.notify();
-    }
-
-    fn apply_visibility(&self, cx: &mut Context<Self>) {
-        if let Some(webview) = &self.webview {
-            let visible = !self.covered;
-            webview.update(cx, |webview, _| {
-                if let Err(error) = webview.set_visible(visible) {
-                    log::warn!("Failed to set HTML response webview visibility: {error}");
-                }
-            });
         }
     }
 
@@ -121,8 +97,18 @@ impl Render for HtmlResponsePreview {
             }
             self.loaded_html = Some(html);
         }
-        if self.covered {
-            self.apply_visibility(cx);
+        // The native view paints above GPUI content, so hide it while a sheet is open. The page
+        // stays loaded, so scroll position and state survive. This view owns the sheet
+        // dependency, so `BeamView` does not re-render for it.
+        let covered = window.has_active_sheet(cx);
+        if let Some(webview) = &self.webview {
+            webview.update(cx, |webview, _| {
+                if webview.visible() == covered {
+                    if let Err(error) = webview.set_visible(!covered) {
+                        log::warn!("Failed to set HTML response webview visibility: {error}");
+                    }
+                }
+            });
         }
 
         div()
