@@ -1,4 +1,6 @@
-use gpui_kit::component::{ActiveTheme, ThemeMode, ThemeRegistry};
+use gpui_kit::component::ThemeMode;
+#[cfg(target_os = "macos")]
+use gpui_kit::component::{ActiveTheme, ThemeRegistry};
 use gpui_kit::*;
 use ulid::Ulid;
 
