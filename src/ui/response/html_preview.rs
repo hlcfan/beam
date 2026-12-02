@@ -97,6 +97,19 @@ impl Render for HtmlResponsePreview {
             }
             self.loaded_html = Some(html);
         }
+        // The native view paints above GPUI content, so hide it while a sheet is open. The page
+        // stays loaded, so scroll position and state survive. This view owns the sheet
+        // dependency, so `BeamView` does not re-render for it.
+        let covered = window.has_active_sheet(cx);
+        if let Some(webview) = &self.webview {
+            webview.update(cx, |webview, _| {
+                if webview.visible() == covered {
+                    if let Err(error) = webview.set_visible(!covered) {
+                        log::warn!("Failed to set HTML response webview visibility: {error}");
+                    }
+                }
+            });
+        }
 
         div()
             .size_full()

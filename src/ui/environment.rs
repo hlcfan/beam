@@ -166,12 +166,17 @@ impl BeamView {
             )
         });
 
+        let preview = self.html_response_preview.clone();
+        let close_preview = preview.clone();
         window.open_sheet_at(Placement::Right, cx, move |sheet, _, _| {
+            let close_preview = close_preview.clone();
             sheet
                 .title("Environment Variables")
                 .size(px(520.0))
+                .on_close(move |_, _, cx| close_preview.update(cx, |_, cx| cx.notify()))
                 .child(sheet_view.clone())
         });
+        preview.update(cx, |_, cx| cx.notify());
     }
 
     fn environment_manager_options(&self) -> Vec<(Ulid, String)> {
