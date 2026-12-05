@@ -24,9 +24,14 @@ Preconditions:
 - **Run.** `ax.sh keycode 36` (Return). The palette field disappears and the tree gains `AXPopUpButton Font size` and `AXButton Close`: the Settings dialog opened.
 - **Close dialog.** `ax.sh click Close`.
 - **Escape.** Reopen with Cmd-P, then `ax.sh keycode 53`. `ax.sh tree | grep -c "Search requests"` prints `0`.
-- **Not yet driven:** selecting a request or folder (needs more than one request; create some with `File > New Request` first), and `Open Environment Manager` or `Open Key Bindings`.
+- **Open a request.** Create a few requests first. Cmd-P, type part of a request name, Return. The row is selected in the tree, and `last_opened_request_id` in `$RUN/data/beam_local/<workspace>/local-state.toml` changes to that request's `request_id`. To map the id to a file, use `grep -l <id> $W/*.request.toml`.
+- **Open Key Bindings.** Cmd-P, `ax.sh key "Open Key"`, Return. A screenshot shows a `Key Bindings` dialog that lists the shortcuts. Escape closes it.
+- **Open Environment Manager.** Cmd-P, `ax.sh key "Open Env"`, Return. A screenshot shows a `Manage environment` dialog with the `Default` environment marked `Current`. Escape closes it.
+- **Not yet driven:** selecting a folder to reveal it. Test it with a folder nested inside a collapsed folder; a folder at the root has no ancestors to expand.
 
 Run on 2026-11-07. Evidence layout: `evidence/palette/` (screenshots 0 to 3).
+
+Driven 2026-12-05: open, search, run, Escape, open a request, Key Bindings, Environment Manager. Evidence: `evidence/palette/`.
 
 ## Gotchas
 
