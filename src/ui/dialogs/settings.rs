@@ -20,10 +20,6 @@ pub(super) enum SettingsSection {
 
 pub(in crate::ui) struct SettingsDialogView {
     beam_view: Entity<BeamView>,
-    /// Focus handle on the dialog's root element, which stays rendered whichever
-    /// section shows, so Escape keeps reaching the dialog after a section switch
-    /// removes a focused control.
-    focus_handle: FocusHandle,
     selected_section: SettingsSection,
     theme_combobox: Entity<ComboboxState<SearchableVec<SharedString>>>,
     font_size_select: Entity<SelectState<Vec<SharedString>>>,
@@ -231,32 +227,13 @@ impl SettingsDialogView {
                 updater_subscription,
             ],
             beam_view,
-            focus_handle: cx.focus_handle(),
             selected_section: SettingsSection::Theme,
         }
-    }
-
-    /// Shows `section` and moves focus to the dialog's root, because the
-    /// previous section's controls, including a focused one, leave the tree.
-    fn select_section(
-        &mut self,
-        section: SettingsSection,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.focus_handle.focus(window, cx);
-        self.set_section(section, cx);
     }
 
     pub(super) fn set_section(&mut self, section: SettingsSection, cx: &mut Context<Self>) {
         self.selected_section = section;
         cx.notify();
-    }
-}
-
-impl Focusable for SettingsDialogView {
-    fn focus_handle(&self, _cx: &App) -> FocusHandle {
-        self.focus_handle.clone()
     }
 }
 
@@ -436,7 +413,6 @@ impl Render for SettingsDialogView {
         }
 
         v_flex()
-            .track_focus(&self.focus_handle)
             .w_full()
             .h(px(520.0))
             .p_3()
@@ -464,8 +440,9 @@ impl Render for SettingsDialogView {
                                     .px_2()
                                     .py_1()
                                     .selected(self.selected_section == SettingsSection::Theme)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.select_section(SettingsSection::Theme, window, cx);
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.selected_section = SettingsSection::Theme;
+                                        cx.notify();
                                     }))
                                     .child("Appearance"),
                             )
@@ -477,8 +454,9 @@ impl Render for SettingsDialogView {
                                     .px_2()
                                     .py_1()
                                     .selected(self.selected_section == SettingsSection::Editor)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.select_section(SettingsSection::Editor, window, cx);
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.selected_section = SettingsSection::Editor;
+                                        cx.notify();
                                     }))
                                     .child("Editor"),
                             )
@@ -490,9 +468,10 @@ impl Render for SettingsDialogView {
                                     .px_2()
                                     .py_1()
                                     .selected(self.selected_section == SettingsSection::Update)
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.select_section(SettingsSection::Update, window, cx);
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.selected_section = SettingsSection::Update;
                                         this.updater.update(cx, |updater, cx| updater.check(cx));
+                                        cx.notify();
                                     }))
                                     .child("Update"),
                             ),

@@ -2775,7 +2775,7 @@ dependencies = [
 [[package]]
 name = "gpui-base"
 version = "0.12.0"
-source = "git+https://github.com/longbridge/gpui-kit?rev=8a983c132753aa0e6e8126f189bee15877ee20cd#8a983c132753aa0e6e8126f189bee15877ee20cd"
+source = "git+https://github.com/longbridge/gpui-kit?rev=734804178e0552a73e7cde860ec0b619b9e38a24#734804178e0552a73e7cde860ec0b619b9e38a24"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -2819,7 +2819,7 @@ dependencies = [
 [[package]]
 name = "gpui-component"
 version = "0.12.0"
-source = "git+https://github.com/longbridge/gpui-kit?rev=8a983c132753aa0e6e8126f189bee15877ee20cd#8a983c132753aa0e6e8126f189bee15877ee20cd"
+source = "git+https://github.com/longbridge/gpui-kit?rev=734804178e0552a73e7cde860ec0b619b9e38a24#734804178e0552a73e7cde860ec0b619b9e38a24"
 dependencies = [
  "anyhow",
  "core-text",
@@ -2871,7 +2871,7 @@ dependencies = [
 [[package]]
 name = "gpui-component-macros"
 version = "0.12.0"
-source = "git+https://github.com/longbridge/gpui-kit?rev=8a983c132753aa0e6e8126f189bee15877ee20cd#8a983c132753aa0e6e8126f189bee15877ee20cd"
+source = "git+https://github.com/longbridge/gpui-kit?rev=734804178e0552a73e7cde860ec0b619b9e38a24#734804178e0552a73e7cde860ec0b619b9e38a24"
 dependencies = [
  "proc-macro-crate 3.5.0",
  "proc-macro2",
@@ -3214,7 +3214,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit"
 version = "0.12.0"
-source = "git+https://github.com/longbridge/gpui-kit?rev=8a983c132753aa0e6e8126f189bee15877ee20cd#8a983c132753aa0e6e8126f189bee15877ee20cd"
+source = "git+https://github.com/longbridge/gpui-kit?rev=734804178e0552a73e7cde860ec0b619b9e38a24#734804178e0552a73e7cde860ec0b619b9e38a24"
 dependencies = [
  "gpui-base",
  "gpui-component",
@@ -3231,7 +3231,7 @@ dependencies = [
 [[package]]
 name = "gpui-kit-assets"
 version = "0.12.0"
-source = "git+https://github.com/longbridge/gpui-kit?rev=8a983c132753aa0e6e8126f189bee15877ee20cd#8a983c132753aa0e6e8126f189bee15877ee20cd"
+source = "git+https://github.com/longbridge/gpui-kit?rev=734804178e0552a73e7cde860ec0b619b9e38a24#734804178e0552a73e7cde860ec0b619b9e38a24"
 dependencies = [
  "anyhow",
  "gpui-fast",
@@ -3764,7 +3764,7 @@ checksum = "59b763457f77f231e128f9cd5d29b34a41905f13b6ea8293e4763b479f5b156c"
 [[package]]
 name = "gpui-webview"
 version = "0.12.0"
-source = "git+https://github.com/longbridge/gpui-kit?rev=8a983c132753aa0e6e8126f189bee15877ee20cd#8a983c132753aa0e6e8126f189bee15877ee20cd"
+source = "git+https://github.com/longbridge/gpui-kit?rev=734804178e0552a73e7cde860ec0b619b9e38a24#734804178e0552a73e7cde860ec0b619b9e38a24"
 dependencies = [
  "anyhow",
  "block2 0.6.2",

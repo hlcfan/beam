@@ -107,15 +107,7 @@ impl BeamView {
                 this.settings_dialog_view = Some(settings_view.clone());
                 cx.notify();
             });
-            // Focus the settings view once, on the first build, so the dialog
-            // does not move focus to its first control. That control leaves the
-            // tree when the section changes, and Escape would stop reaching the
-            // dialog.
-            let initial_focus = std::cell::Cell::new(true);
-            window.open_dialog(cx, move |dialog, window, cx| {
-                if initial_focus.replace(false) {
-                    settings_view.focus_handle(cx).focus(window, cx);
-                }
+            window.open_dialog(cx, move |dialog, _, _| {
                 dialog
                     .title("Settings")
                     .w(px(920.0))
