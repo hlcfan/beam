@@ -2,6 +2,9 @@ use super::super::*;
 
 pub(in crate::ui) struct EnvironmentManagerDialogView {
     beam_view: Entity<BeamView>,
+    /// Focus handle on the view's root element. Focus moves here when a focused
+    /// variable input is dropped, so Escape keeps reaching the sheet or dialog.
+    focus_handle: FocusHandle,
     workspace_paths: BeamPaths,
     options: Vec<(Ulid, String)>,
     environment_file_names: HashMap<Ulid, String>,
@@ -67,7 +70,7 @@ impl EnvironmentManagerDialogView {
 
         self.variables.clear();
         self.variable_display_order.clear();
-        self.clear_variable_inputs();
+        self.clear_variable_inputs(window, cx);
         self.loaded_environment_name = None;
         self.suppress_environment_name_change_events = true;
         self.environment_name_input.update(cx, |input, cx| {
@@ -117,6 +120,7 @@ impl EnvironmentManagerDialogView {
             loaded_environment_name: None,
             pending_new_environment_command_id: None,
             error: None,
+            focus_handle: cx.focus_handle(),
         };
         cx.on_release(|this, cx| this.flush_pending_variables_save_on_release(cx))
             .detach();
@@ -191,7 +195,7 @@ impl EnvironmentManagerDialogView {
         let Some(path) = self.environment_file_path(environment_id) else {
             self.variables.clear();
             self.variable_display_order.clear();
-            self.clear_variable_inputs();
+            self.clear_variable_inputs(window, cx);
             self.error = Some("Environment file not found.".to_string());
             return;
         };
@@ -200,7 +204,7 @@ impl EnvironmentManagerDialogView {
             Err(error) => {
                 self.variables.clear();
                 self.variable_display_order.clear();
-                self.clear_variable_inputs();
+                self.clear_variable_inputs(window, cx);
                 self.error = Some(format!("Failed to read environment file: {error}"));
                 return;
             }
@@ -210,7 +214,7 @@ impl EnvironmentManagerDialogView {
             Err(error) => {
                 self.variables.clear();
                 self.variable_display_order.clear();
-                self.clear_variable_inputs();
+                self.clear_variable_inputs(window, cx);
                 self.error = Some(error);
                 return;
             }
@@ -353,7 +357,7 @@ impl EnvironmentManagerDialogView {
         } else {
             self.variables.clear();
             self.variable_display_order.clear();
-            self.clear_variable_inputs();
+            self.clear_variable_inputs(window, cx);
             self.loaded_environment_name = None;
             self.suppress_environment_name_change_events = true;
             self.environment_name_input.update(cx, |input, cx| {
@@ -369,14 +373,24 @@ impl EnvironmentManagerDialogView {
         name.to_string()
     }
 
-    fn clear_variable_inputs(&mut self) {
+    /// Drops the variable inputs. If one of them had focus, focus moves to the
+    /// view's root, because nothing would hold focus once the input is gone.
+    fn clear_variable_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let row_input_focused = self
+            .variable_name_inputs
+            .iter()
+            .chain(&self.variable_value_inputs)
+            .any(|input| input.focus_handle(cx).is_focused(window));
+        if row_input_focused {
+            self.focus_handle.focus(window, cx);
+        }
         self.variable_name_inputs.clear();
         self.variable_value_inputs.clear();
         self.variable_input_subscriptions.clear();
     }
 
     fn rebuild_variable_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.clear_variable_inputs();
+        self.clear_variable_inputs(window, cx);
         for index in 0..self.variables.len() {
             let key_value = self.variables[index].name.clone();
             let value_value = self.variables[index].value.clone();
@@ -871,6 +885,7 @@ impl Render for EnvironmentManagerDialogView {
         if !self.show_environment_selector {
             if !has_selected_environment {
                 return v_flex()
+                    .track_focus(&self.focus_handle)
                     .w_full()
                     .h_full()
                     .p_4()
@@ -902,6 +917,7 @@ impl Render for EnvironmentManagerDialogView {
                     .into_any_element();
             }
             return v_flex()
+                .track_focus(&self.focus_handle)
                 .w_full()
                 .h_full()
                 .p_2()
@@ -916,6 +932,7 @@ impl Render for EnvironmentManagerDialogView {
         }
 
         v_flex()
+            .track_focus(&self.focus_handle)
             .w_full()
             .h(px(520.0))
             .p_3()
