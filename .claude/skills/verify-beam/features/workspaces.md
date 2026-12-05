@@ -24,7 +24,11 @@ Preconditions:
 - **Disk proof.** `diff before.toml "$RUN/data/beam/workspaces.toml"` shows a new `[[registry.workspaces]]` with `name = "Verify WS"`, `path = "verify-ws"`, and `active_workspace_id` changed to its id. `$RUN/data/beam/verify-ws/beam.workspace.toml` exists.
 - **Cancel.** Open the dialog, then `ax.sh click Cancel`. No new `AXRadioButton` and no new directory under `$RUN/data/beam/`.
 
+- **Switch tabs.** `ax.sh click default`. `active_workspace_id` in `workspaces.toml` changes back to the `default` workspace's id, and a screenshot shows the `default` tab selected with its own tree.
+
 Run once on 2026-11-07 (create path). Evidence layout: `evidence/create-workspace/`.
+
+Driven 2026-12-05: create, cancel, switch tabs. Evidence: `evidence/workspaces/`.
 
 ## Gotchas
 
