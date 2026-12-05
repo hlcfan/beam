@@ -41,14 +41,15 @@ Preconditions:
   | `HTML response` (Editor) | `614 490` | `Webview` `494 531`, `HTML code` `494 562` | `html_response_view` |
   | `Font size` (Appearance) | `614 358` | `Small` `482 399`, `Medium` `482 430`, `Large` `483 460` | `font_size` |
 
-  A diff of `app-settings.toml` confirmed `None`, `Webview` and `Large` (2026-12-05). The other option positions come from screenshots of the open lists; no saved change confirms them yet.
+  A diff of `app-settings.toml` confirmed every option in the table (2026-12-05). `Same`, `HTML code` and `Medium` are the defaults, so pick the other option first and then pick the default back, or the diff shows nothing.
+  At `Small` font size the `Font size` select moves to `608 325`, and `Medium` in its list is at `510 390`.
 - **Theme combobox (Appearance).** `ax.sh leftclick 614 232` opens a list with a focused `Search themes...` field. `ax.sh key "Gruvbox Dark"`, then `ax.sh keycode 36`. `theme_name = "Gruvbox Dark"` is saved (confirmed 2026-12-05).
 - **Update tab.** `Update` shows `Installed version`, the `Release channel` select, `Available version ... (up to date)`, a disabled `Update` button, and the note `This build cannot verify updates. Install an official release to enable updates.` on a debug build. Opening the tab triggers a network check. At `Large` font size the positions were: `Update` section `259 257`, `Release channel` select `566 300`, `Nightly` option `495 380`, `Check for updates` `622 362`. Picking `Nightly` saves `update_channel = "nightly"` and starts an update check; the available version changes to a commit hash (confirmed 2026-12-05). Clicking `Check for updates` left the `Update` button disabled. Because picking `Nightly` had already started a check, that screenshot does not prove the button started another. To prove it, wait for the first check to finish, click the button, and take a screenshot right away that shows the checking state.
 - **Status bar button.** A single `ax.sh leftclick 70 786` opens the dialog. Do not double-click: the second click lands outside the dialog and dismisses it.
 - **Close with X.** Take a `shot.sh` screenshot that shows the dialog, then `ax.sh leftclick 1078 100`, then take another. The second screenshot must show no dialog. Do not use an AX tree count as the proof: the tree can be empty while the dialog is still open, so a count of `0` can pass after a missed click.
 - **Appearance.** `ax.sh menu beam Appearance Light` saves `theme_name = "Default Light"`.
 
-Driven 2026-12-05: every item above, plus menu theme, Cmd-, and Escape. Exceptions are noted inline: three select options were confirmed on disk, and the extra check from `Check for updates` was not proven. Evidence: `evidence/settings/`.
+Driven 2026-12-05: every item above, plus menu theme, Cmd-, and Escape. One exception, noted inline: the extra check from `Check for updates` was not proven. Evidence: `evidence/settings/`.
 
 ## Gotchas
 
