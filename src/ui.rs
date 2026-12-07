@@ -521,7 +521,7 @@ pub fn run_app(
         let state = state.clone();
         let startup_messages = startup_messages.clone();
         let workspace_paths = workspace_paths.clone();
-        cx.open_window(window_options, |window, cx| {
+        let open_window = cx.open_window(window_options, |window, cx| {
             let view = cx.new(|cx| {
                 BeamView::new(
                     state,
@@ -537,8 +537,15 @@ pub fn run_app(
                 .clone()
                 .update(cx, |updater, cx| updater.check(cx));
             cx.new(|cx| Root::new(view, window, cx).bg(cx.theme().background))
+        });
+        // Dropping the task before it finishes cancels the window, so wait for it here.
+        cx.spawn(async move |cx| {
+            if let Err(error) = open_window.await {
+                log::error!("Failed to open Beam window: {error}");
+                cx.update(|cx| cx.quit());
+            }
         })
-        .expect("Failed to open Beam window");
+        .detach();
         cx.activate(true);
     });
 }
