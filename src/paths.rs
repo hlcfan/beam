@@ -5,10 +5,11 @@ pub const WORKSPACES_REGISTRY_FILE_NAME: &str = "workspaces.toml";
 pub const APP_SETTINGS_FILE_NAME: &str = "app-settings.toml";
 /// Folder next to the app that switches Beam to portable storage.
 pub const PORTABLE_DATA_DIR_NAME: &str = "data";
+pub const DATA_LOCATION_FILE_NAME: &str = "data-location.toml";
 
 /// Paths rooted at the data root (`$HOME/beam/`).
 /// Knows where `workspaces.toml` lives and can derive workspace-specific paths.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataRootPaths {
     /// The data root directory (e.g. `$HOME/beam`).
     pub root: PathBuf,
@@ -51,23 +52,33 @@ impl DataRootPaths {
         )
     }
 
-    /// Uses portable storage when a `data` folder sits next to the app,
-    /// otherwise the per-user defaults under `$HOME`.
+    /// The paths this process uses: portable storage, the data root chosen in
+    /// Settings, or the per-user defaults under `$HOME`. Resolved once per launch.
     pub fn default_user_config() -> Self {
-        if let Some(paths) = install_dir().and_then(|dir| portable_paths(&dir)) {
-            return paths;
-        }
-        let home_dir = dirs::home_dir();
+        crate::data_location::active().paths.clone()
+    }
+
+    /// Per-user defaults: `$HOME/beam` and `$HOME/beam_local`.
+    pub(crate) fn home_defaults(home_dir: Option<&Path>, logs_root: PathBuf) -> Self {
         let root = home_dir
-            .as_ref()
             .map(|h| h.join("beam"))
             .unwrap_or_else(|| PathBuf::from("./beam"));
         let local_root = home_dir
             .map(|h| h.join("beam_local"))
             .unwrap_or_else(|| PathBuf::from("./beam_local"));
-        let logs_root = default_logs_root();
         Self::new(root, local_root, logs_root)
     }
+}
+
+/// `data-location.toml` in the OS config folder. It sits outside both data roots
+/// because the local root, which holds `app-settings.toml`, does not move.
+pub fn data_location_file() -> Option<PathBuf> {
+    let folder = if cfg!(any(target_os = "macos", target_os = "windows")) {
+        "Beam"
+    } else {
+        "beam"
+    };
+    dirs::config_dir().map(|dir| dir.join(folder).join(DATA_LOCATION_FILE_NAME))
 }
 
 /// Per-workspace paths. Rooted at a specific workspace directory.
@@ -128,7 +139,7 @@ impl BeamPaths {
 }
 
 /// Folder holding the executable. On macOS, the folder holding the `.app` bundle.
-fn install_dir() -> Option<PathBuf> {
+pub(crate) fn install_dir() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?.canonicalize().ok()?;
     let mut dir = exe.parent()?.to_path_buf();
     if let Some(bundle) = dir
@@ -142,7 +153,7 @@ fn install_dir() -> Option<PathBuf> {
 
 /// Portable layout: `<install_dir>/data/{beam,beam_local,logs}`.
 /// Active only when `<install_dir>/data` already exists.
-fn portable_paths(install_dir: &Path) -> Option<DataRootPaths> {
+pub(crate) fn portable_paths(install_dir: &Path) -> Option<DataRootPaths> {
     let data_dir = install_dir.join(PORTABLE_DATA_DIR_NAME);
     if !data_dir.is_dir() {
         return None;
@@ -156,27 +167,25 @@ fn portable_paths(install_dir: &Path) -> Option<DataRootPaths> {
 
 #[cfg(test)]
 fn default_root_from_home_dir(home_dir: Option<PathBuf>) -> PathBuf {
-    home_dir
-        .map(|home| home.join("beam"))
-        .unwrap_or_else(|| PathBuf::from("./beam"))
+    DataRootPaths::home_defaults(home_dir.as_deref(), PathBuf::new()).root
 }
 
 #[cfg(target_os = "macos")]
-fn default_logs_root() -> PathBuf {
+pub(crate) fn default_logs_root() -> PathBuf {
     dirs::home_dir()
         .map(|home| home.join("Library").join("Logs").join("Beam"))
         .unwrap_or_else(|| PathBuf::from("./beam_logs"))
 }
 
 #[cfg(target_os = "windows")]
-fn default_logs_root() -> PathBuf {
+pub(crate) fn default_logs_root() -> PathBuf {
     dirs::data_local_dir()
         .map(|dir| dir.join("Beam").join("Logs"))
         .unwrap_or_else(|| PathBuf::from("./beam_logs"))
 }
 
 #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-fn default_logs_root() -> PathBuf {
+pub(crate) fn default_logs_root() -> PathBuf {
     if let Some(state_home) = std::env::var_os("XDG_STATE_HOME") {
         return PathBuf::from(state_home).join("beam").join("logs");
     }

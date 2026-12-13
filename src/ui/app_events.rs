@@ -94,7 +94,7 @@ impl BeamView {
         let mut selected_request_to_persist = None;
 
         for event in events {
-            self.handle_update_restart_event(&event, cx);
+            self.handle_restart_event(&event, cx);
             did_apply_any = true;
             match &event {
                 AppEvent::RequestUpserted {

@@ -1,3 +1,4 @@
+use super::restart::RestartReason;
 use super::*;
 use crate::models::UpdateChannel;
 use crate::updater::{self, AvailableUpdate};
@@ -156,11 +157,20 @@ impl BeamView {
         if self.updater.read(cx).phase != UpdatePhase::Installed {
             return;
         }
-        let result = self.prepare_update_restart();
+        let result = self.restart_after(RestartReason::Update, |open_request| {
+            let save = open_request.map(|request_file| AppCommand::SaveRequest {
+                request_file,
+                command_id: next_command_id(),
+            });
+            save.into_iter()
+                .chain([AppCommand::Flush {
+                    command_id: next_command_id(),
+                }])
+                .collect()
+        });
         self.updater.update(cx, |updater, cx| {
             match result {
-                Ok(command_id) => {
-                    self.update_restart_command = Some(command_id);
+                Ok(()) => {
                     updater.phase = UpdatePhase::Restarting;
                     updater.error = None;
                 }
@@ -168,51 +178,5 @@ impl BeamView {
             }
             cx.notify();
         });
-    }
-
-    fn prepare_update_restart(&mut self) -> Result<String, String> {
-        if self
-            .request_execution_states
-            .values()
-            .any(|state| state.cancel_tx.is_some())
-        {
-            return Err("Wait for active requests to finish before restarting.".into());
-        }
-        if let Some((request_id, pane_data)) = self.sync_selected_request_pane_data() {
-            self.refresh_active_request_cache();
-            let request_file = self.build_request_snapshot_for_save(request_id, pane_data)?;
-            self.publish_app_command(AppCommand::SaveRequest {
-                request_file,
-                command_id: next_command_id(),
-            })?;
-        }
-        let command_id = next_command_id();
-        self.publish_app_command(AppCommand::Flush {
-            command_id: command_id.clone(),
-        })?;
-        self.pending_request_save_due_at = None;
-        Ok(command_id)
-    }
-
-    pub(super) fn handle_update_restart_event(&mut self, event: &AppEvent, cx: &mut Context<Self>) {
-        let Some(pending) = self.update_restart_command.as_ref() else {
-            return;
-        };
-        match event {
-            AppEvent::SyncCompleted { command_id, .. } if command_id == pending => {
-                self.update_restart_command = None;
-                cx.restart();
-            }
-            AppEvent::SyncFailed { error, .. } => {
-                self.update_restart_command = None;
-                self.updater.update(cx, |updater, cx| {
-                    updater.phase = UpdatePhase::Installed;
-                    updater.error =
-                        Some(format!("Could not save changes before restarting: {error}"));
-                    cx.notify();
-                });
-            }
-            _ => {}
-        }
     }
 }

@@ -1,7 +1,8 @@
-use super::{SettingsDialogView, SettingsSection};
+use super::{DataFolderChoice, SettingsDialogView, SettingsSection};
 use crate::app_shell::{AppShellState, DataSyncRuntime};
+use crate::data_location::{DataRootSource, ResolvedDataRoot, TargetKind};
 use crate::models::UpdateChannel;
-use crate::paths::BeamPaths;
+use crate::paths::{BeamPaths, DataRootPaths};
 use crate::ui::BeamView;
 use crate::ui::update::UpdatePhase;
 use gpui_kit::base::test_support::find;
@@ -154,4 +155,81 @@ fn failed_channel_save_restores_dropdown_without_overwriting_settings(cx: &mut T
         std::fs::read_to_string(paths.app_settings_file).expect("settings"),
         "invalid = = toml"
     );
+}
+
+fn use_data_root(
+    settings: &Entity<SettingsDialogView>,
+    base: &std::path::Path,
+    cx: &mut VisualTestContext,
+) -> std::path::PathBuf {
+    let root = base.join("current");
+    std::fs::create_dir_all(&root).expect("data root");
+    std::fs::write(root.join("workspaces.toml"), "").expect("registry");
+    let data_root = ResolvedDataRoot {
+        paths: DataRootPaths::new(root.clone(), base.join("local"), base.join("logs")),
+        source: DataRootSource::Default,
+        default_root: base.join("home").join("beam"),
+        location_file: Some(base.join("config").join("data-location.toml")),
+        warning: None,
+    };
+    settings.update(cx, |settings, cx| {
+        settings.data_root = data_root;
+        settings.selected_section = SettingsSection::Data;
+        cx.notify();
+    });
+    cx.run_until_parked();
+    root
+}
+
+#[gpui_kit::test]
+fn data_panel_shows_all_three_folders(cx: &mut TestAppContext) {
+    let (settings, directory, cx) = fixture(cx);
+    use_data_root(&settings, directory.path(), cx);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, _| {
+        for id in [
+            "settings-data-folder-path",
+            "settings-local-data-folder-path",
+            "settings-logs-folder-path",
+        ] {
+            assert!(find(window, &[], &id.into()).is_some(), "{id}");
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn picking_a_data_folder_asks_for_confirmation_or_explains_why_not(cx: &mut TestAppContext) {
+    let (settings, directory, cx) = fixture(cx);
+    let current = use_data_root(&settings, directory.path(), cx);
+
+    settings.update(cx, |settings, cx| {
+        settings.choose_data_folder(current.join("nested"), cx)
+    });
+    settings.read_with(cx, |settings, _| {
+        assert_eq!(settings.data_folder_choice, None);
+        assert_eq!(
+            settings.data_folder_pick_error.as_deref(),
+            Some("Choose a folder outside the current data folder.")
+        );
+    });
+
+    let target = directory.path().join("synced");
+    settings.update(cx, |settings, cx| {
+        settings.choose_data_folder(target.clone(), cx)
+    });
+    settings.read_with(cx, |settings, _| {
+        assert_eq!(settings.data_folder_pick_error, None);
+        assert_eq!(
+            settings.data_folder_choice,
+            Some(DataFolderChoice {
+                target: target.clone(),
+                kind: TargetKind::Empty,
+            })
+        );
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, _| {
+        assert!(find(window, &[], &"settings-data-folder-confirmation".into()).is_some());
+        assert!(find(window, &[], &"settings-move-data-folder".into()).is_some());
+    });
 }

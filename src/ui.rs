@@ -7,6 +7,7 @@ mod input_host;
 mod persistence;
 mod request;
 mod response;
+mod restart;
 mod text_edit_menu;
 mod theme;
 mod tree;

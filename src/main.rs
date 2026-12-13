@@ -3,16 +3,19 @@
     windows_subsystem = "windows"
 )]
 
-use beam::app_shell::{StartupLoad, start_data_sync_worker, startup_preload};
+use beam::app_shell::{
+    StartupLoad, StartupMessage, StartupMessageSeverity, start_data_sync_worker, startup_preload,
+};
+use beam::data_location;
 use beam::logger::init_logging;
-use beam::paths::DataRootPaths;
 use beam::storage::fs_backend::FileSystemStorage;
 use beam::storage::registry_repo::RegistryRepository;
 use beam::storage::workspace_repo::WorkspaceRepository;
 use beam::ui::run_app;
 
 fn main() {
-    let data_root = DataRootPaths::default_user_config();
+    let resolved_data_root = data_location::active();
+    let data_root = resolved_data_root.paths.clone();
     let registry_repo = RegistryRepository::new(data_root.clone());
 
     let (registry, _created_new) = match registry_repo.initialize() {
@@ -79,7 +82,19 @@ fn main() {
         active_entry.as_ref(),
         all_workspaces,
     ) {
-        StartupLoad::Ready { state, messages } => {
+        StartupLoad::Ready {
+            state,
+            mut messages,
+        } => {
+            if let Some(warning) = &resolved_data_root.warning {
+                messages.insert(
+                    0,
+                    StartupMessage {
+                        severity: StartupMessageSeverity::Warning,
+                        text: warning.clone(),
+                    },
+                );
+            }
             for message in &messages {
                 log::warn!("[startup warning] {}", message.text);
             }

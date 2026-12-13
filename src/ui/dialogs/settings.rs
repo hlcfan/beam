@@ -1,6 +1,9 @@
 use super::super::*;
+use crate::data_location::{self, ResolvedDataRoot};
 use crate::models::UpdateChannel;
 use crate::ui::update::{AppUpdater, UpdatePhase};
+use data::DataFolderChoice;
+mod data;
 #[cfg(test)]
 mod tests;
 mod update;
@@ -15,6 +18,7 @@ use gpui_kit::component::{
 pub(super) enum SettingsSection {
     Theme,
     Editor,
+    Data,
     Update,
 }
 
@@ -27,6 +31,9 @@ pub(in crate::ui) struct SettingsDialogView {
     html_response_view_select: Entity<SelectState<Vec<SharedString>>>,
     updater: Entity<AppUpdater>,
     update_channel_select: Entity<SelectState<Vec<SharedString>>>,
+    data_root: ResolvedDataRoot,
+    data_folder_choice: Option<DataFolderChoice>,
+    data_folder_pick_error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -217,6 +224,9 @@ impl SettingsDialogView {
             html_response_view_select,
             updater,
             update_channel_select,
+            data_root: data_location::active().clone(),
+            data_folder_choice: None,
+            data_folder_pick_error: None,
             _subscriptions: vec![
                 theme_subscription,
                 theme_observer,
@@ -246,10 +256,13 @@ impl Render for SettingsDialogView {
                 beam_view.shell.theme.wrap_body_editor,
             )
         };
-        let mut right_panel = v_flex().w_full().h_full().gap_3();
+        let mut right_panel = v_flex().w_full().min_w_0().gap_3();
         match self.selected_section {
             SettingsSection::Update => {
                 right_panel = right_panel.child(self.render_update_panel(cx));
+            }
+            SettingsSection::Data => {
+                right_panel = right_panel.child(self.render_data_panel(cx));
             }
             SettingsSection::Theme => {
                 right_panel = right_panel
@@ -425,6 +438,7 @@ impl Render for SettingsDialogView {
                     .child(
                         v_flex()
                             .w(px(220.0))
+                            .flex_shrink_0()
                             .h_full()
                             .rounded(px(8.0))
                             .border_1()
@@ -461,6 +475,20 @@ impl Render for SettingsDialogView {
                                     .child("Editor"),
                             )
                             .child(
+                                ListItem::new("settings-section-data")
+                                    .w_full()
+                                    .cursor_pointer()
+                                    .rounded(px(8.0))
+                                    .px_2()
+                                    .py_1()
+                                    .selected(self.selected_section == SettingsSection::Data)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.selected_section = SettingsSection::Data;
+                                        cx.notify();
+                                    }))
+                                    .child("Data"),
+                            )
+                            .child(
                                 ListItem::new("settings-section-update")
                                     .w_full()
                                     .cursor_pointer()
@@ -478,8 +506,11 @@ impl Render for SettingsDialogView {
                     )
                     .child(
                         div()
+                            .id("settings-section-content")
                             .flex_1()
+                            .min_w_0()
                             .h_full()
+                            .overflow_y_scroll()
                             .rounded(px(8.0))
                             .border_1()
                             .border_color(cx.theme().border)
