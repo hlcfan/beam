@@ -1,4 +1,5 @@
 use super::super::*;
+use super::body::uses_request_body;
 
 pub(in crate::ui) const BODY_EDITOR_CACHE_CAP: usize = 32;
 pub(in crate::ui) const URL_EDITOR_CACHE_CAP: usize = 32;
@@ -67,7 +68,11 @@ impl BeamView {
         }
     }
 
-    pub(in crate::ui) fn render_method_badge(method: HttpMethod, cx: &App) -> Div {
+    pub(in crate::ui) fn render_method_badge(
+        method: HttpMethod,
+        label: &'static str,
+        cx: &App,
+    ) -> Div {
         let (badge_bg, badge_text) = Self::method_badge_colors(method, cx);
         div()
             .px_1()
@@ -77,7 +82,7 @@ impl BeamView {
             .text_xs()
             .font_semibold()
             .text_color(badge_text)
-            .child(format!("{method:?}").to_uppercase())
+            .child(label)
     }
 
     pub(in crate::ui) fn set_request_body_format(
@@ -86,8 +91,20 @@ impl BeamView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let current_text = self.request_body_editor.read(cx).value().to_string();
-        self.request.body = body_from_format(format, current_text);
+        if format == RequestBodyFormat::Graphql {
+            self.request.method = HttpMethod::Post;
+        }
+        if body_format_from_config(&self.request.body) != format {
+            let current_text = match &self.request.body {
+                BodyConfig::Graphql {
+                    query,
+                    variables_json: Some(variables),
+                } => format!("query:\n{query}\n\nvariables:\n{variables}"),
+                _ => self.request_body_editor.read(cx).value().to_string(),
+            };
+            self.request.body = body_from_format(format, current_text);
+            self.sync_graphql_editor(window, cx);
+        }
         self.request.active_tab = RequestTab::Body;
 
         let editor_text = body_editor_text(&self.request.body);
@@ -108,8 +125,20 @@ impl BeamView {
         cx: &mut Context<Self>,
     ) {
         let view = cx.entity();
-        let body = self.request.body.clone();
-        let current_text = self.request_body_editor.read(cx).value().to_string();
+        let variables = self
+            .graphql
+            .editor
+            .as_ref()
+            .filter(|editor| editor.focus_handle(cx).is_focused(window));
+        let editor = variables.unwrap_or(&self.request_body_editor).clone();
+        let body = if variables.is_some() {
+            BodyConfig::Json {
+                text: String::new(),
+            }
+        } else {
+            self.request.body.clone()
+        };
+        let current_text = editor.read(cx).value().to_string();
         let source_text = current_text.clone();
 
         cx.spawn_in(window, async move |_, cx| {
@@ -121,7 +150,12 @@ impl BeamView {
                     .await;
 
             let _ = view.update_in(cx, |this, window, cx| {
-                let latest_text = this.request_body_editor.read(cx).value().to_string();
+                if this.request_body_editor != editor
+                    && this.graphql.editor.as_ref() != Some(&editor)
+                {
+                    return;
+                }
+                let latest_text = editor.read(cx).value().to_string();
                 if latest_text != source_text {
                     window.push_notification(
                         (
@@ -155,9 +189,8 @@ impl BeamView {
                     return;
                 }
 
-                this.request.body = body_with_updated_text(&this.request.body, formatted.clone());
                 this.request.active_tab = RequestTab::Body;
-                this.request_body_editor.update(cx, |input, cx| {
+                editor.update(cx, |input, cx| {
                     Self::replace_editor_text(input, formatted, window, cx);
                 });
                 this.schedule_request_save(cx);
@@ -528,9 +561,7 @@ impl BeamView {
         } else {
             tabs = tabs.child(body_tab_button.on_click(cx.listener(|this, _, window, cx| {
                 this.request.active_tab = RequestTab::Body;
-                this.request_body_editor.update(cx, |state, cx| {
-                    state.focus(window, cx);
-                });
+                this.focus_body_editor(window, cx);
             })));
         }
 
@@ -609,7 +640,7 @@ impl BeamView {
     ) -> AnyElement {
         match self.request.active_tab {
             RequestTab::Body => {
-                if self.request.method == HttpMethod::Get {
+                if !uses_request_body(self.request.method) {
                     return v_flex()
                         .h_full()
                         .w_full()
@@ -631,55 +662,10 @@ impl BeamView {
                         .into_any_element();
                 }
 
-                {
-                    let request_body_editor = self.request_body_editor.clone();
-                    div()
-                        .id("env-hover-request-body")
-                        .h_full()
-                        .w_full()
-                        .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                            this.update_env_var_hover_for_input(
-                                &request_body_editor,
-                                event.position,
-                                cx,
-                            );
-                        }))
-                        .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                            if !hovered {
-                                this.clear_env_var_hover(cx);
-                            }
-                        }))
-                        .child(self.input_host(
-                            &self.request_body_editor,
-                            cx,
-                            move |state, _window, cx| {
-                                let request_body_selection = state.clone();
-                                Editor::new(state)
-                                    .h_full()
-                                    .p_0()
-                                    .border_0()
-                                    .bordered(false)
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .text_size(cx.theme().mono_font_size)
-                                    .context_menu(move |menu, _window, cx| {
-                                        let muted_foreground = cx.theme().muted_foreground;
-                                        let menu = menu
-                                            .menu_with_icon(
-                                                "Format",
-                                                Icon::default().path("icons/indent.svg"),
-                                                Box::new(FormatRequestBody),
-                                            )
-                                            .separator();
-                                        build_text_edit_context_menu_with_find(
-                                            menu,
-                                            request_body_selection.has_selection(cx),
-                                            muted_foreground,
-                                        )
-                                    })
-                                    .into_any_element()
-                            },
-                        ))
-                        .into_any_element()
+                if self.graphql.editor.is_some() {
+                    self.render_graphql(cx)
+                } else {
+                    self.render_body_input(&self.request_body_editor, cx)
                 }
             }
             RequestTab::PostScript => self.render_post_script_editor_and_results(window, cx),
@@ -1439,6 +1425,53 @@ impl BeamView {
         panel.into_any_element()
     }
 
+    pub(super) fn render_body_input(
+        &self,
+        editor: &Entity<EditorState>,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let request_body_editor = editor.clone();
+        div()
+            .id(("env-hover-request-body", editor.entity_id()))
+            .h_full()
+            .w_full()
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                this.update_env_var_hover_for_input(&request_body_editor, event.position, cx);
+            }))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if !hovered {
+                    this.clear_env_var_hover(cx);
+                }
+            }))
+            .child(self.input_host(editor, cx, move |state, _window, cx| {
+                let request_body_selection = state.clone();
+                Editor::new(state)
+                    .h_full()
+                    .p_0()
+                    .border_0()
+                    .bordered(false)
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .text_size(cx.theme().mono_font_size)
+                    .context_menu(move |menu, _window, cx| {
+                        let muted_foreground = cx.theme().muted_foreground;
+                        let menu = menu
+                            .menu_with_icon(
+                                "Format",
+                                Icon::default().path("icons/indent.svg"),
+                                Box::new(FormatRequestBody),
+                            )
+                            .separator();
+                        build_text_edit_context_menu_with_find(
+                            menu,
+                            request_body_selection.has_selection(cx),
+                            muted_foreground,
+                        )
+                    })
+                    .into_any_element()
+            }))
+            .into_any_element()
+    }
+
     pub(in crate::ui) fn render_post_script_editor_and_results(
         &self,
         window: &mut Window,
@@ -1583,6 +1616,7 @@ impl BeamView {
         let editor_container = match self.request.active_tab {
             RequestTab::Body => div()
                 .flex_1()
+                .min_h_0()
                 .w_full()
                 .rounded(px(8.0))
                 .p_0()

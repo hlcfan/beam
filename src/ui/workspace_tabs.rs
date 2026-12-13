@@ -250,6 +250,10 @@ impl BeamView {
         if Some(workspace_id) == self.shell.workspace.workspace_id {
             return;
         }
+        if let Err(error) = self.flush_pending_request_save() {
+            window.push_notification(error, cx);
+            return;
+        }
         if let Err(error) = self.publish_app_command(AppCommand::SwitchWorkspace {
             workspace_id,
             command_id: next_command_id(),

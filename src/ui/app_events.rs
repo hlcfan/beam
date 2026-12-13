@@ -72,6 +72,7 @@ impl BeamView {
             self.current_workspace_paths = data_root.workspace_paths(&entry.path);
         }
         self.active_request_cache = None;
+        self.graphql = Default::default();
         self.request_body_editor_cache.clear();
         self.request_body_editor_cache_order.clear();
         self.request_url_editor_cache.clear();
@@ -114,7 +115,11 @@ impl BeamView {
                     }
                     self.shell.apply_event(&event);
                     if self.pending_request_creations.remove(command_id) {
-                        self.select_request(request.meta.request_id, window, cx);
+                        if let Err(error) = self.select_request(request.meta.request_id, window, cx)
+                        {
+                            window.push_notification(error, cx);
+                            continue;
+                        }
                         self.commit_request_selection(window, cx);
                         selected_request_to_persist = Some(request.meta.request_id);
                     }
@@ -125,6 +130,7 @@ impl BeamView {
                     self.clear_request_execution_state(*request_id);
                     self.request_file_index.remove(request_id);
                     self.request_view_histories.prune(*request_id);
+                    self.graphql.remove_request(*request_id);
                     self.request_body_editor_cache.remove(request_id);
                     self.request_body_editor_cache_order
                         .retain(|id| id != request_id);

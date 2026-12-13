@@ -31,12 +31,22 @@ impl BeamView {
         request_id: Ulid,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Result<(), String> {
+        if !self
+            .shell
+            .workspace_tree
+            .node(request_id)
+            .is_some_and(|node| node.kind == TreeNodeKind::Request)
+        {
+            return Err("This request no longer exists.".into());
+        }
+        self.flush_pending_request_save()?;
         self.persist_current_response_scroll_offset(cx);
         self.pending_response_scroll_offset_persistence_due_at = None;
         self.shell.workspace_tree.select_request(request_id);
         self.request_view_histories.visit(request_id);
         self.sync_request_editor_from_selection(window, cx);
+        Ok(())
     }
 
     /// Moves the workspace tree selection to the next or previous visible row.
@@ -88,10 +98,10 @@ impl BeamView {
             .node(next_id)
             .map(|node| node.kind)
         {
-            Some(TreeNodeKind::Request) => {
-                self.select_request(next_id, window, cx);
-                self.commit_request_selection(window, cx);
-            }
+            Some(TreeNodeKind::Request) => match self.select_request(next_id, window, cx) {
+                Ok(()) => self.commit_request_selection(window, cx),
+                Err(error) => window.push_notification(error, cx),
+            },
             Some(TreeNodeKind::Folder) => {
                 self.tree_focus_handle.focus(window, cx);
                 self.shell.workspace_tree.select_node(next_id);
@@ -112,6 +122,8 @@ impl BeamView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Moving through history changes both the cursor and the recent requests.
+        let previous = self.request_view_histories.active_history_mut().cloned();
         let request_id = match direction {
             RequestViewHistoryDirection::Prev => self.request_view_histories.go_back(),
             RequestViewHistoryDirection::Next => self.request_view_histories.go_forward(),
@@ -122,7 +134,15 @@ impl BeamView {
         if Some(request_id) == self.shell.workspace_tree.selected_request_id() {
             return;
         }
-        self.select_request(request_id, window, cx);
+        if let Err(error) = self.select_request(request_id, window, cx) {
+            if let (Some(history), Some(previous)) =
+                (self.request_view_histories.active_history_mut(), previous)
+            {
+                *history = previous;
+            }
+            window.push_notification(error, cx);
+            return;
+        }
         self.commit_request_selection(window, cx);
     }
 
@@ -778,7 +798,10 @@ impl BeamView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.select_request(request_id, window, cx);
+        if let Err(error) = self.select_request(request_id, window, cx) {
+            window.push_notification(error, cx);
+            return;
+        }
         if let Err(error) = self.persist_last_opened_request_id(request_id) {
             window.push_notification(error, cx);
         }

@@ -93,6 +93,11 @@ impl BeamView {
         self.request_body_editor.update(cx, |input, cx| {
             input.set_soft_wrap(wrap_body_editor, window, cx);
         });
+        if let Some(editor) = &self.graphql.editor {
+            editor.update(cx, |input, cx| {
+                input.set_soft_wrap(wrap_body_editor, window, cx)
+            });
+        }
         self.response_body_editor.update(cx, |input, cx| {
             input.set_soft_wrap(wrap_body_editor, window, cx);
         });
@@ -113,6 +118,11 @@ impl BeamView {
         self.request_body_editor.update(cx, |input, cx| {
             input.set_wrapping_indent(indent, window, cx);
         });
+        if let Some(editor) = &self.graphql.editor {
+            editor.update(cx, |input, cx| {
+                input.set_wrapping_indent(indent, window, cx)
+            });
+        }
         self.response_body_editor.update(cx, |input, cx| {
             input.set_wrapping_indent(indent, window, cx);
         });

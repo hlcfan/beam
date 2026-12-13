@@ -286,15 +286,10 @@ impl CommandPaletteDialogView {
             beam_view.command_palette_dialog_view = None;
             match entry.kind {
                 CommandPaletteEntryKind::Request { request_id } => {
-                    if !beam_view
-                        .shell
-                        .workspace_tree
-                        .node(request_id)
-                        .is_some_and(|node| node.kind == TreeNodeKind::Request)
-                    {
+                    if let Err(error) = beam_view.select_request(request_id, window, cx) {
+                        window.push_notification(error, cx);
                         return;
                     }
-                    beam_view.select_request(request_id, window, cx);
                     beam_view.commit_request_selection(window, cx);
                 }
                 CommandPaletteEntryKind::Folder { folder_id } => {

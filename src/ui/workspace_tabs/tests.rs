@@ -14,8 +14,8 @@ use gpui_kit as gpui;
 use gpui_kit::base::test_support::{ElementSnapshot, find};
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::{
-    AppContext as _, Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, SharedString,
-    TestAppContext, TouchPhase, VisualTestContext, point, px, size,
+    AppContext as _, Entity, Focusable as _, Modifiers, MouseButton, ScrollDelta, ScrollEvent,
+    SharedString, TestAppContext, TouchPhase, VisualTestContext, point, px, size,
 };
 use std::sync::mpsc::{Receiver, sync_channel};
 use tempfile::TempDir;
@@ -1217,6 +1217,7 @@ fn the_loading_animation_does_not_render_the_beam_view(cx: &mut TestAppContext) 
         fixture
             .view
             .update(cx, |view, cx| view.select_request(last, window, cx))
+            .expect("select request")
     });
     draw(cx);
     fixture.view.update(cx, |view, cx| {
@@ -1456,6 +1457,7 @@ fn fixture_with_selected_request(cx: &mut TestAppContext) -> (Fixture, &mut Visu
         fixture
             .view
             .update(cx, |view, cx| view.select_request(first, window, cx))
+            .expect("select request")
     });
     draw(cx);
     while fixture.commands.try_recv().is_ok() {}
@@ -1578,4 +1580,363 @@ fn typing_in_a_blank_post_script_updates_the_script_tab_dot(cx: &mut TestAppCont
         draw(cx);
     }
     assert!(beam_view_render_count(&fixture, cx) - renders_before <= 1);
+}
+
+#[gpui_kit::test]
+fn graphql_variables_resize_format_and_survive_request_switch(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture_with_selected_request(cx);
+    let (first, other) = cx.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            let first = view
+                .shell
+                .workspace_tree
+                .selected_request_id()
+                .expect("selected");
+            let other = *view
+                .shell
+                .shared_store
+                .requests
+                .keys()
+                .find(|id| **id != first)
+                .expect("other");
+            view.request.method = HttpMethod::Post;
+            view.set_request_body_format(crate::ui::RequestBodyFormat::Graphql, window, cx);
+            view.request_body_editor.update(cx, |input, cx| {
+                input.replace_all("query Test { name }", window, cx)
+            });
+            (first, other)
+        })
+    });
+    draw(cx);
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    draw(cx);
+    let expanded = snapshot(cx, "graphql-variables").bounds();
+    let editor = snapshot(cx, "graphql-variables-editor").bounds();
+    assert!(editor.size.height > px(0.));
+    assert!(editor.top() >= expanded.bottom());
+    let start = point(expanded.center().x, expanded.top() - px(1.));
+    let end = point(start.x, start.y - px(40.));
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(start, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    draw(cx);
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    draw(cx);
+    let resized = snapshot(cx, "graphql-variables").bounds();
+    assert!(resized.top() < expanded.top(), "{expanded:?} {resized:?}");
+    let expanded = resized;
+    let zoom = snapshot(cx, "graphql-zoom").bounds();
+    cx.simulate_click(zoom.center(), Modifiers::default());
+    draw(cx);
+    assert!(snapshot(cx, "graphql-variables").bounds().top() < expanded.top());
+    cx.update(|window, cx| {
+        let editor = fixture
+            .view
+            .read(cx)
+            .graphql
+            .editor
+            .clone()
+            .expect("variables");
+        editor.update(cx, |input, cx| {
+            input.replace_all(r#"{"id":"{{user_id}}"}"#, window, cx)
+        });
+    });
+    draw(cx);
+    cx.update(|window, cx| {
+        fixture
+            .view
+            .update(cx, |view, cx| view.format_request_body(window, cx))
+    });
+    draw(cx);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert_eq!(
+        snapshot(cx, "graphql-variables").bounds().top(),
+        expanded.top()
+    );
+    let variables = fixture.view.read_with(cx, |view, _| {
+        view.graphql.editor.clone().expect("variables")
+    });
+    let formatted = variables.read_with(cx, |input, _| input.value());
+    cx.update(|window, cx| {
+        variables.update(cx, |input, cx| input.insert(" ", window, cx));
+    });
+    draw(cx);
+    let selection = variables.read_with(cx, |input, _| input.selected_range());
+    // Switch before the debounce timer fires.
+    assert_eq!(save_request_count(&fixture), 0);
+    cx.update(|window, cx| {
+        fixture
+            .view
+            .update(cx, |view, cx| view.select_request(other, window, cx))
+            .expect("select request")
+    });
+    assert_eq!(save_request_count(&fixture), 1);
+    advance_clock_ms(cx, 400);
+    assert_eq!(save_request_count(&fixture), 0);
+    draw(cx);
+    fixture
+        .view
+        .read_with(cx, |view, _| assert!(view.graphql.editor.is_none()));
+    cx.update(|window, cx| {
+        fixture
+            .view
+            .update(cx, |view, cx| view.select_request(first, window, cx))
+            .expect("select request")
+    });
+    draw(cx);
+    assert_eq!(
+        snapshot(cx, "graphql-variables").bounds().top(),
+        expanded.top()
+    );
+    fixture.view.read_with(cx, |view, cx| {
+        assert_eq!(view.graphql.editor.as_ref(), Some(&variables));
+        assert_ne!(variables.read(cx).value(), formatted);
+        assert_eq!(variables.read(cx).selected_range(), selection);
+    });
+    cx.update(|window, cx| {
+        variables.update(cx, |input, cx| input.focus(window, cx));
+    });
+    draw(cx);
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
+    draw(cx);
+    fixture.view.read_with(cx, |view, cx| {
+        let BodyConfig::Graphql {
+            query,
+            variables_json: Some(text),
+        } = &view.request.body
+        else {
+            panic!("missing variables")
+        };
+        assert_eq!(text.as_str(), formatted.as_ref());
+        assert_eq!(query, "query Test { name }");
+        assert!(text.contains('\n'), "{text}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(text).expect("JSON")["id"],
+            "{{user_id}}"
+        );
+        assert_eq!(
+            view.graphql
+                .editor
+                .as_ref()
+                .expect("editor")
+                .read(cx)
+                .value()
+                .to_string(),
+            *text
+        );
+    });
+    cx.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            let BodyConfig::Graphql { variables_json, .. } = &mut view.request.body else {
+                panic!("expected GraphQL")
+            };
+            *variables_json = Some(r#"{"id":42}"#.into());
+            view.sync_graphql_editor(window, cx);
+            let replacement = view.graphql.editor.as_ref().expect("replacement");
+            assert_ne!(replacement, &variables);
+            assert_eq!(replacement.read(cx).value().as_ref(), r#"{"id":42}"#);
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn graphql_compact_pane_shows_variables_and_blocks_invalid_sends(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture_with_selected_request(cx);
+    cx.simulate_resize(size(px(800.), px(285.)));
+    cx.update(|window, cx| {
+        crate::ui::request::graphql::bind_keys(cx);
+        fixture.view.update(cx, |view, cx| {
+            view.request.method = HttpMethod::Post;
+            view.set_request_body_format(crate::ui::RequestBodyFormat::Graphql, window, cx);
+        });
+    });
+    draw(cx);
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    draw(cx);
+    let top = snapshot(cx, "graphql-variables").bounds().top();
+    let editor = snapshot(cx, "graphql-variables-editor").bounds();
+    assert!(
+        editor.size.height >= px(20.),
+        "editor {editor:?} top {top:?}"
+    );
+    let body = snapshot(cx, "graphql-body").bounds();
+    assert!(
+        editor.bottom() <= body.bottom() && body.bottom() <= px(285.) && top > body.top(),
+        "body {body:?} top {top:?} editor {editor:?}"
+    );
+    let (focus, zoom) = if cfg!(target_os = "macos") {
+        ("cmd-shift-v", "cmd-shift-m")
+    } else {
+        ("ctrl-shift-v", "ctrl-shift-m")
+    };
+    cx.simulate_keystrokes(focus);
+    draw(cx);
+    assert_eq!(snapshot(cx, "graphql-variables").bounds().top(), top);
+    cx.update(|window, cx| {
+        let editor = fixture
+            .view
+            .read(cx)
+            .graphql
+            .editor
+            .clone()
+            .expect("variables");
+        assert!(editor.focus_handle(cx).is_focused(window));
+        editor.update(cx, |input, cx| input.replace_all("[1,2]", window, cx));
+    });
+    draw(cx);
+    cx.simulate_keystrokes(zoom);
+    draw(cx);
+    assert!(snapshot(cx, "graphql-variables").bounds().top() < top);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert_eq!(snapshot(cx, "graphql-variables").bounds().top(), top);
+    cx.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.request.active_tab = RequestTab::Headers;
+            view.send_request(window, cx);
+            assert_eq!(view.request.active_tab, RequestTab::Body);
+            assert!(view.request_execution_states.is_empty());
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn graphql_selection_uses_post_and_get_keeps_the_saved_body(cx: &mut TestAppContext) {
+    use crate::ui::RequestBodyFormat;
+    use crate::ui::request::execution::resolve_request_variables;
+
+    let (fixture, cx) = fixture_with_selected_request(cx);
+    let id = cx.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            let id = view
+                .shell
+                .workspace_tree
+                .selected_request_id()
+                .expect("selected");
+            assert_eq!(view.request.method, HttpMethod::Get);
+            view.set_request_body_format(RequestBodyFormat::Graphql, window, cx);
+            assert_eq!(view.request.method, HttpMethod::Post);
+            assert_eq!(
+                view.tree_method_label(id, None),
+                Some((HttpMethod::Post, "GQL"))
+            );
+            view.request_body_editor.update(cx, |editor, cx| {
+                editor.replace_all("query { name }", window, cx)
+            });
+            view.graphql
+                .editor
+                .as_ref()
+                .expect("variables")
+                .update(cx, |editor, cx| editor.replace_all("[invalid", window, cx));
+            id
+        })
+    });
+    draw(cx);
+    advance_clock_ms(cx, 400);
+    cx.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            assert!(
+                view.build_curl_for_request(id)
+                    .expect("curl")
+                    .contains("--data-raw")
+            );
+            view.request.method = HttpMethod::Get;
+            view.request
+                .query_params
+                .push(crate::models::QueryParamField {
+                    name: "page".into(),
+                    value: "2".into(),
+                    enabled: true,
+                    description: None,
+                });
+            assert_eq!(view.send_button_state_for_view(), SendButtonState::Ready);
+            assert_eq!(
+                view.tree_method_label(id, None),
+                Some((HttpMethod::Get, "GET"))
+            );
+            let snapshot = resolve_request_variables(view.request.clone(), &[]);
+            assert_eq!(snapshot.body, BodyConfig::None);
+            assert_eq!(snapshot.query_params.last().expect("param").value, "2");
+            assert_eq!(
+                view.build_curl_for_request(id).expect("curl"),
+                "curl -X GET 'https://example.com?page=2'"
+            );
+            view.set_request_body_format(RequestBodyFormat::Graphql, window, cx);
+            assert_eq!(view.request.method, HttpMethod::Post);
+            assert_eq!(
+                view.request.body,
+                BodyConfig::Graphql {
+                    query: "query { name }".into(),
+                    variables_json: Some("[invalid".into())
+                }
+            );
+            let curl = view.build_curl_for_request(id).expect("curl");
+            assert!(curl.starts_with("curl -X POST "));
+            assert!(curl.contains("query { name }"));
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn failed_save_blocks_tree_send_and_preserves_history_for_retry(cx: &mut TestAppContext) {
+    use crate::ui::tree::RequestViewHistoryDirection;
+    let (fixture, cx) = fixture_with_selected_request(cx);
+    let (tx, rx) = sync_channel(1);
+    tx.try_send(AppCommand::Flush {
+        command_id: "busy".into(),
+    })
+    .expect("fill queue");
+    let current = cx.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            let current = view
+                .shell
+                .workspace_tree
+                .selected_request_id()
+                .expect("selected");
+            let other = *view
+                .shell
+                .shared_store
+                .requests
+                .keys()
+                .find(|id| **id != current)
+                .expect("other");
+            view.select_request(other, window, cx).expect("visit other");
+            view.select_request(current, window, cx).expect("return");
+            view.app_command_tx = tx;
+            view.request.url = "http://127.0.0.1:1/edited".into();
+            view.schedule_request_save(cx);
+            assert_eq!(view.send_button_state_for_view(), SendButtonState::Ready);
+            view.send_request_from_tree_node(other, window, cx);
+            assert!(view.request_execution_states.is_empty());
+            assert_eq!(
+                view.shell.workspace_tree.selected_request_id(),
+                Some(current)
+            );
+            assert!(view.pending_request_save_due_at.is_some());
+
+            view.navigate_request_view_history(RequestViewHistoryDirection::Prev, window, cx);
+            assert_eq!(
+                view.shell.workspace_tree.selected_request_id(),
+                Some(current)
+            );
+            assert_eq!(
+                view.request_view_histories.recent_request_ids().first(),
+                Some(&current)
+            );
+            rx.try_recv().expect("free queue");
+            view.navigate_request_view_history(RequestViewHistoryDirection::Prev, window, cx);
+            assert_eq!(view.shell.workspace_tree.selected_request_id(), Some(other));
+            current
+        })
+    });
+    let AppCommand::SaveRequest { request_file, .. } = rx.try_recv().expect("retry save") else {
+        panic!("expected a save");
+    };
+    assert_eq!(request_file.meta.request_id, current);
+    assert_eq!(request_file.request.url, "http://127.0.0.1:1/edited");
 }

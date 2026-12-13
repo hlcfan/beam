@@ -632,6 +632,9 @@ impl BeamView {
             return;
         }
 
+        if !self.validate_graphql_variables(&request_snapshot.body, window, cx) {
+            return;
+        }
         let run_id = self.begin_request_run_for(request_id);
         self.response_status = "Sending...".to_string();
         self.response_status_code = None;
@@ -1071,6 +1074,9 @@ pub(in crate::ui) fn resolve_request_variables(
     mut request: RequestAuthoringState,
     environment_variables: &[EnvironmentVariable],
 ) -> RequestAuthoringState {
+    if !super::body::uses_request_body(request.method) {
+        request.body = BodyConfig::None;
+    }
     let resolved_env = build_enabled_environment_lookup(environment_variables);
     let dynamic = DynamicVariableContext::new();
     request.url = resolve_template_variables(&request.url, &resolved_env, &dynamic);
@@ -1279,16 +1285,7 @@ async fn execute_http_request(request: RequestAuthoringState) -> HttpResponseSna
             query,
             variables_json,
         } => {
-            let mut payload = String::from("{\"query\":");
-            payload.push_str(&serde_json::to_string(query).unwrap_or_else(|_| "\"\"".to_string()));
-            if let Some(variables_json) = variables_json
-                .as_ref()
-                .filter(|variables| !variables.trim().is_empty())
-            {
-                payload.push_str(",\"variables\":");
-                payload.push_str(variables_json);
-            }
-            payload.push('}');
+            let payload = graphql_payload(query, variables_json.as_deref());
             builder = builder
                 .header("Content-Type", "application/json")
                 .body(payload);
@@ -1358,6 +1355,17 @@ async fn execute_http_request(request: RequestAuthoringState) -> HttpResponseSna
     }
 }
 
+fn graphql_payload(query: &str, variables_json: Option<&str>) -> String {
+    let mut payload = String::from("{\"query\":");
+    payload.push_str(&serde_json::to_string(query).unwrap_or_else(|_| "\"\"".to_string()));
+    if let Some(variables_json) = variables_json.filter(|variables| !variables.trim().is_empty()) {
+        payload.push_str(",\"variables\":");
+        payload.push_str(variables_json);
+    }
+    payload.push('}');
+    payload
+}
+
 fn script_runtime_response(response: &HttpResponseSnapshot) -> ScriptRuntimeResponse {
     ScriptRuntimeResponse {
         status: response.status_code.unwrap_or(0),
@@ -1410,4 +1418,42 @@ pub(in crate::ui) fn format_bytes(byte_count: usize) -> String {
         return format!("{kib:.1} KiB");
     }
     format!("{:.1} MiB", kib / 1024.0)
+}
+
+#[test]
+fn graphql_payload_sends_variables_as_an_object_and_omits_blank_variables() {
+    let query = "query Test {\n  field(name: \"value\")\n}";
+    let payload = graphql_payload(query, Some(r#"{"nested":{"ids":[1,2]}}"#));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&payload).expect("payload"),
+        serde_json::json!({"query":query,"variables":{"nested":{"ids":[1,2]}}})
+    );
+    for variables in [None, Some(" ")] {
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&graphql_payload(query, variables))
+                .expect("payload"),
+            serde_json::json!({"query":query})
+        );
+    }
+}
+
+#[test]
+fn get_omits_every_body_format_without_changing_the_draft() {
+    use crate::ui::request::body::{body_from_format, supported_body_formats};
+    for format in supported_body_formats() {
+        let mut draft = RequestAuthoringState {
+            method: HttpMethod::Get,
+            body: body_from_format(format, "name=value".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_request_variables(draft.clone(), &[]).body,
+            BodyConfig::None
+        );
+        draft.method = HttpMethod::Post;
+        assert_eq!(
+            resolve_request_variables(draft.clone(), &[]).body,
+            draft.body
+        );
+    }
 }

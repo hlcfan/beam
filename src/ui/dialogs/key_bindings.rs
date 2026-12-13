@@ -1,10 +1,11 @@
 use super::super::*;
+use crate::ui::request::graphql::{FOCUS_SHORTCUT, ZOOM_SHORTCUT};
 
 pub(in crate::ui) struct KeyBindingsDialogView;
 
 impl KeyBindingsDialogView {
     fn key_bindings_list() -> Vec<(&'static str, &'static str)> {
-        if cfg!(target_os = "macos") {
+        let mut bindings = if cfg!(target_os = "macos") {
             vec![
                 ("Send Request", "cmd-enter"),
                 ("Send Request", "cmd-r"),
@@ -48,7 +49,12 @@ impl KeyBindingsDialogView {
                 ("Previous Request in History", "ctrl-alt-left"),
                 ("Quit Beam", "alt-f4"),
             ]
-        }
+        };
+        bindings.extend([
+            ("Switch GraphQL Editor Focus", FOCUS_SHORTCUT),
+            ("Maximize or Restore GraphQL Variables", ZOOM_SHORTCUT),
+        ]);
+        bindings
     }
 }
 
