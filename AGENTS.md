@@ -57,6 +57,7 @@ src/
 ├── script.rs                # Post-request script execution — QuickJS runtime, console capture, test results
 ├── schema.rs                # Schema versioning — SCHEMA_VERSION_V1/V3, SchemaKind, version validation
 ├── paths.rs                 # File-system path definitions — DataRootPaths, BeamPaths, slugify
+├── data_location.rs         # Data root resolution (portable, data-location.toml, default) and data folder changes
 ├── error.rs                 # Error types — BeamError enum and Result<T> alias
 ├── assets.rs                # Asset helpers — embedded theme contents, icon paths
 ├── storage.rs               # Storage DTOs + WorkspaceStorage trait — CRUD input structs, BootstrapReport
@@ -87,6 +88,7 @@ src/
 | `script.rs` | **Script engine**. Executes post-request JavaScript via `rquickjs`, captures console output, and returns `ScriptExecutionResult`. |
 | `schema.rs` | **Schema compatibility**. Version constants (`SCHEMA_VERSION_V1` for workspace/request/environment/local-state, `SCHEMA_VERSION_V3` for workspaces registry) and per-entity schema validation. |
 | `paths.rs` | **Path conventions**. `DataRootPaths` points to `$HOME/beam/` and knows `workspaces.toml`. `BeamPaths` is per-workspace and derives all internal paths. `slugify` converts names to directory-safe slugs. |
+| `data_location.rs` | **Data root location**. `active()` resolves the data root once per launch: portable `data` folder, then the folder recorded in `data-location.toml` (OS config folder), then `$HOME/beam`. `classify_target` and `apply_change` back the Settings "Data" section; a change applies on restart. The local root and logs folder never move. |
 | `error.rs` | **Error taxonomy**. `BeamError` covers I/O, TOML encode/decode, schema mismatch, not-found, and validation errors. |
 
 ## Development Guidelines

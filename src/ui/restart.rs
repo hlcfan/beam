@@ -1,10 +1,12 @@
 use super::update::UpdatePhase;
 use super::*;
+use crate::data_location::DataRootChange;
 
 /// What a pending restart applies, so a failure is reported where it started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RestartReason {
     Update,
+    DataFolder,
 }
 
 pub(super) struct PendingRestart {
@@ -45,6 +47,28 @@ impl BeamView {
         Ok(())
     }
 
+    /// Moves to or switches to `target` as the data root, then restarts.
+    pub(super) fn change_data_root(
+        &mut self,
+        target: PathBuf,
+        change: DataRootChange,
+        cx: &mut Context<Self>,
+    ) {
+        let command = AppCommand::ChangeDataRoot {
+            target,
+            change,
+            command_id: next_command_id(),
+        };
+        self.data_folder_error = self.restart_after(command, RestartReason::DataFolder).err();
+        cx.notify();
+    }
+
+    pub(super) fn restart_pending(&self, reason: RestartReason) -> bool {
+        self.pending_restart
+            .as_ref()
+            .is_some_and(|pending| pending.reason == reason)
+    }
+
     pub(super) fn handle_restart_event(&mut self, event: &AppEvent, cx: &mut Context<Self>) {
         let Some(pending) = self.pending_restart.as_ref() else {
             return;
@@ -82,6 +106,10 @@ impl BeamView {
                 updater.error = Some(error);
                 cx.notify();
             }),
+            RestartReason::DataFolder => {
+                self.data_folder_error = Some(error);
+                cx.notify();
+            }
         }
     }
 }

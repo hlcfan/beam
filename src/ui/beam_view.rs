@@ -75,6 +75,8 @@ pub(super) struct BeamView {
     pub(super) settings_dialog_view: Option<Entity<SettingsDialogView>>,
     pub(super) updater: Entity<super::update::AppUpdater>,
     pub(super) pending_restart: Option<super::restart::PendingRestart>,
+    /// Why the last data folder change failed, shown in Settings.
+    pub(super) data_folder_error: Option<String>,
     pub(super) key_bindings_dialog_view: Option<Entity<KeyBindingsDialogView>>,
     pub(super) import_dialog_view: Option<Entity<ImportDialogView>>,
     pub(super) command_palette_dialog_view: Option<Entity<CommandPaletteDialogView>>,
@@ -302,6 +304,7 @@ impl BeamView {
             settings_dialog_view: None,
             updater,
             pending_restart: None,
+            data_folder_error: None,
             key_bindings_dialog_view: None,
             import_dialog_view: None,
             command_palette_dialog_view: None,
