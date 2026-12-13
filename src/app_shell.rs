@@ -1685,9 +1685,12 @@ pub enum AppCommand {
         command_id: String,
     },
     /// Records a new data root for the next launch; `Move` copies the data first.
+    /// `save_first` is saved to the current root before anything changes, and a
+    /// failed save leaves the data root as it is.
     ChangeDataRoot {
         target: PathBuf,
         change: DataRootChange,
+        save_first: Option<Box<RequestFile>>,
         command_id: String,
     },
 }
@@ -2144,6 +2147,14 @@ fn validate_command_payload(command: &AppCommand) -> std::result::Result<(), Str
                 return Err("Request name cannot be empty.".to_string());
             }
         }
+        AppCommand::ChangeDataRoot {
+            save_first: Some(request_file),
+            ..
+        } => {
+            if request_file.meta.name.trim().is_empty() {
+                return Err("Request name cannot be empty.".to_string());
+            }
+        }
         AppCommand::CreateFolder { input, .. } => {
             if input.name.trim().is_empty() {
                 return Err("Folder name cannot be empty.".to_string());
@@ -2174,7 +2185,9 @@ fn validate_command_payload(command: &AppCommand) -> std::result::Result<(), Str
         | AppCommand::SwitchWorkspace { .. }
         | AppCommand::DeleteWorkspace { .. }
         | AppCommand::RunImport { .. }
-        | AppCommand::ChangeDataRoot { .. } => {}
+        | AppCommand::ChangeDataRoot {
+            save_first: None, ..
+        } => {}
     }
     Ok(())
 }
@@ -2193,9 +2206,25 @@ fn handle_command<B: StorageIoBackend>(
 ) -> std::result::Result<Vec<AppEvent>, String> {
     match command {
         AppCommand::Flush { .. } => Ok(vec![]),
-        AppCommand::ChangeDataRoot { target, change, .. } => {
+        AppCommand::ChangeDataRoot {
+            target,
+            change,
+            save_first,
+            command_id,
+        } => {
+            let mut events = Vec::new();
+            if let Some(request_file) = save_first {
+                storage.save_request(&request_file).map_err(|error| {
+                    format!("Could not save changes before restarting: {error}")
+                })?;
+                events.push(AppEvent::RequestUpserted {
+                    request: *request_file,
+                    placement: RequestEventPlacement::KeepCurrent,
+                    command_id,
+                });
+            }
             data_location::apply_change(data_location::active(), &target, change)?;
-            Ok(vec![])
+            Ok(events)
         }
         AppCommand::CreateEnvironment { name, command_id } => {
             let created = storage

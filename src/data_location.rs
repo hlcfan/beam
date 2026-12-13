@@ -251,27 +251,60 @@ fn check_writable(path: &Path) -> std::result::Result<(), String> {
 }
 
 /// Copies every file and folder under `from` into `to`, then checks that each
-/// copied file has the same size. Symlinks are skipped.
+/// copied file has the same size. Symlinks are skipped. `workspaces.toml` is
+/// copied last, so `to` is never taken for Beam data before the copy is whole.
+/// On failure, everything copied is removed again: `to` held nothing but
+/// `.DS_Store` before.
 fn copy_data_root(from: &Path, to: &Path) -> std::result::Result<(), String> {
-    let files = list_files(from)?;
+    let mut files = list_files(from)?;
+    let registry = Path::new(paths::WORKSPACES_REGISTRY_FILE_NAME);
+    files.sort_by_key(|(relative, _)| relative == registry);
     fs::create_dir_all(to)
         .map_err(|error| format!("Could not create {}: {error}", to.display()))?;
-    for (relative, _) in &files {
+    copy_and_check(from, to, &files).inspect_err(|_| remove_copied(to))
+}
+
+fn copy_and_check(
+    from: &Path,
+    to: &Path,
+    files: &[(PathBuf, u64)],
+) -> std::result::Result<(), String> {
+    for (relative, size) in files {
         let destination = to.join(relative);
         if let Some(parent) = destination.parent() {
             fs::create_dir_all(parent)
                 .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
         }
-        fs::copy(from.join(relative), &destination)
+        let copied = fs::copy(from.join(relative), &destination)
             .map_err(|error| format!("Could not copy {}: {error}", relative.display()))?;
-    }
-    for (relative, size) in &files {
-        let copied = fs::metadata(to.join(relative)).map(|meta| meta.len()).ok();
-        if copied != Some(*size) {
+        if copied != *size {
             return Err(format!("Copy check failed for {}.", relative.display()));
         }
     }
     Ok(())
+}
+
+/// Best-effort removal of everything under `to` except `.DS_Store`.
+fn remove_copied(to: &Path) {
+    let Ok(entries) = fs::read_dir(to) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        if entry.file_name() == ".DS_Store" {
+            continue;
+        }
+        let path = entry.path();
+        let removed = match entry.file_type() {
+            Ok(file_type) if file_type.is_dir() => fs::remove_dir_all(&path),
+            _ => fs::remove_file(&path),
+        };
+        if let Err(error) = removed {
+            log::warn!(
+                "could not remove {} after a failed copy: {error}",
+                path.display()
+            );
+        }
+    }
 }
 
 /// Regular files under `root`, relative to it, with their sizes.
@@ -618,6 +651,37 @@ mod tests {
 
         assert!(apply_change(&active, &base.join("target"), DataRootChange::Move).is_err());
         assert!(!active.location_file.as_deref().unwrap().exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_move_leaves_the_target_empty_and_reusable() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = tempdir().expect("tempdir");
+        let base = dir.path();
+        let active = active_at(base, seeded_root(base));
+        let unreadable = active
+            .paths
+            .root
+            .join("default")
+            .join("folder")
+            .join("a.request.toml");
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000))
+            .expect("lock file");
+        let target = base.join("target");
+
+        let result = apply_change(&active, &target, DataRootChange::Move);
+        std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o644))
+            .expect("unlock file");
+
+        assert!(result.is_err());
+        assert!(!active.location_file.as_deref().unwrap().exists());
+        assert_eq!(std::fs::read_dir(&target).expect("target").count(), 0);
+        assert_eq!(
+            classify_target(&active.paths.root, &target),
+            Ok(TargetKind::Empty)
+        );
     }
 
     #[test]

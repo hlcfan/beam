@@ -157,12 +157,17 @@ impl BeamView {
         if self.updater.read(cx).phase != UpdatePhase::Installed {
             return;
         }
-        let result = self.restart_after(
-            AppCommand::Flush {
+        let result = self.restart_after(RestartReason::Update, |open_request| {
+            let save = open_request.map(|request_file| AppCommand::SaveRequest {
+                request_file,
                 command_id: next_command_id(),
-            },
-            RestartReason::Update,
-        );
+            });
+            save.into_iter()
+                .chain([AppCommand::Flush {
+                    command_id: next_command_id(),
+                }])
+                .collect()
+        });
         self.updater.update(cx, |updater, cx| {
             match result {
                 Ok(()) => {

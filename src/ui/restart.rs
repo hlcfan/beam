@@ -15,12 +15,33 @@ pub(super) struct PendingRestart {
 }
 
 impl BeamView {
-    /// Saves the open request, queues `final_command` behind it, and restarts
-    /// once the worker finishes `final_command`.
+    /// Moves to or switches to `target` as the data root, then restarts. The
+    /// open request is saved by the same worker command, so a failed save
+    /// leaves the data root unchanged.
+    pub(super) fn change_data_root(
+        &mut self,
+        target: PathBuf,
+        change: DataRootChange,
+        cx: &mut Context<Self>,
+    ) {
+        let result = self.restart_after(RestartReason::DataFolder, |save_first| {
+            vec![AppCommand::ChangeDataRoot {
+                target,
+                change,
+                save_first: save_first.map(Box::new),
+                command_id: next_command_id(),
+            }]
+        });
+        self.data_folder_error = result.err();
+        cx.notify();
+    }
+
+    /// Takes a snapshot of the open request, publishes the commands `commands`
+    /// builds from it, and restarts once the worker finishes the last of them.
     pub(super) fn restart_after(
         &mut self,
-        final_command: AppCommand,
         reason: RestartReason,
+        commands: impl FnOnce(Option<RequestFile>) -> Vec<AppCommand>,
     ) -> Result<(), String> {
         if self.pending_restart.is_some() {
             return Err("A restart is already in progress.".into());
@@ -32,35 +53,24 @@ impl BeamView {
         {
             return Err("Wait for active requests to finish before restarting.".into());
         }
-        if let Some((request_id, pane_data)) = self.sync_selected_request_pane_data() {
-            self.refresh_active_request_cache();
-            let request_file = self.build_request_snapshot_for_save(request_id, pane_data)?;
-            self.publish_app_command(AppCommand::SaveRequest {
-                request_file,
-                command_id: next_command_id(),
-            })?;
+        let open_request = match self.sync_selected_request_pane_data() {
+            Some((request_id, pane_data)) => {
+                self.refresh_active_request_cache();
+                Some(self.build_request_snapshot_for_save(request_id, pane_data)?)
+            }
+            None => None,
+        };
+        let commands = commands(open_request);
+        let command_id = commands
+            .last()
+            .map(|command| command.command_id().to_string())
+            .ok_or("Nothing to run before restarting.")?;
+        for command in commands {
+            self.publish_app_command(command)?;
         }
-        let command_id = final_command.command_id().to_string();
-        self.publish_app_command(final_command)?;
         self.pending_request_save_due_at = None;
         self.pending_restart = Some(PendingRestart { command_id, reason });
         Ok(())
-    }
-
-    /// Moves to or switches to `target` as the data root, then restarts.
-    pub(super) fn change_data_root(
-        &mut self,
-        target: PathBuf,
-        change: DataRootChange,
-        cx: &mut Context<Self>,
-    ) {
-        let command = AppCommand::ChangeDataRoot {
-            target,
-            change,
-            command_id: next_command_id(),
-        };
-        self.data_folder_error = self.restart_after(command, RestartReason::DataFolder).err();
-        cx.notify();
     }
 
     pub(super) fn restart_pending(&self, reason: RestartReason) -> bool {
@@ -78,6 +88,11 @@ impl BeamView {
                 self.pending_restart = None;
                 relaunch(cx);
             }
+            // Only the data root command's own result counts for a data folder
+            // change: an earlier command failing does not stop it from running.
+            AppEvent::SyncFailed { command_id, .. }
+                if pending.reason == RestartReason::DataFolder
+                    && *command_id != pending.command_id => {}
             AppEvent::SyncFailed {
                 command_id, error, ..
             } => {
