@@ -12,6 +12,7 @@ use chrono::Utc;
 use gpui_kit::{Pixels, Point, point, px};
 use ulid::Ulid;
 
+use crate::data_location::{self, DataRootChange};
 use crate::error::{BeamError, Result};
 use crate::importers::ImportPlan;
 use crate::models::{
@@ -1546,6 +1547,7 @@ pub enum AppOperation {
     DeleteWorkspace,
     RenameWorkspace,
     RunImport,
+    ChangeDataRoot,
 }
 
 impl AppOperation {
@@ -1575,6 +1577,7 @@ impl AppOperation {
             AppOperation::DeleteWorkspace => "delete_workspace",
             AppOperation::RenameWorkspace => "rename_workspace",
             AppOperation::RunImport => "run_import",
+            AppOperation::ChangeDataRoot => "change_data_root",
         }
     }
 }
@@ -1681,6 +1684,12 @@ pub enum AppCommand {
         job: ImportJob,
         command_id: String,
     },
+    /// Records a new data root for the next launch; `Move` copies the data first.
+    ChangeDataRoot {
+        target: PathBuf,
+        change: DataRootChange,
+        command_id: String,
+    },
 }
 
 impl AppCommand {
@@ -1709,7 +1718,8 @@ impl AppCommand {
             | AppCommand::CreateWorkspace { command_id, .. }
             | AppCommand::DeleteWorkspace { command_id, .. }
             | AppCommand::RenameWorkspace { command_id, .. }
-            | AppCommand::RunImport { command_id, .. } => command_id,
+            | AppCommand::RunImport { command_id, .. }
+            | AppCommand::ChangeDataRoot { command_id, .. } => command_id,
         }
     }
 
@@ -1741,6 +1751,7 @@ impl AppCommand {
             AppCommand::DeleteWorkspace { .. } => AppOperation::DeleteWorkspace,
             AppCommand::RenameWorkspace { .. } => AppOperation::RenameWorkspace,
             AppCommand::RunImport { .. } => AppOperation::RunImport,
+            AppCommand::ChangeDataRoot { .. } => AppOperation::ChangeDataRoot,
         }
     }
 }
@@ -2162,7 +2173,8 @@ fn validate_command_payload(command: &AppCommand) -> std::result::Result<(), Str
         | AppCommand::DeleteFolder { .. }
         | AppCommand::SwitchWorkspace { .. }
         | AppCommand::DeleteWorkspace { .. }
-        | AppCommand::RunImport { .. } => {}
+        | AppCommand::RunImport { .. }
+        | AppCommand::ChangeDataRoot { .. } => {}
     }
     Ok(())
 }
@@ -2181,6 +2193,10 @@ fn handle_command<B: StorageIoBackend>(
 ) -> std::result::Result<Vec<AppEvent>, String> {
     match command {
         AppCommand::Flush { .. } => Ok(vec![]),
+        AppCommand::ChangeDataRoot { target, change, .. } => {
+            data_location::apply_change(data_location::active(), &target, change)?;
+            Ok(vec![])
+        }
         AppCommand::CreateEnvironment { name, command_id } => {
             let created = storage
                 .create_environment(CreateEnvironmentInput { name })
