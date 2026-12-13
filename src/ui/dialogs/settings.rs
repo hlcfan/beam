@@ -256,7 +256,7 @@ impl Render for SettingsDialogView {
                 beam_view.shell.theme.wrap_body_editor,
             )
         };
-        let mut right_panel = v_flex().w_full().h_full().gap_3();
+        let mut right_panel = v_flex().w_full().min_w_0().gap_3();
         match self.selected_section {
             SettingsSection::Update => {
                 right_panel = right_panel.child(self.render_update_panel(cx));
@@ -438,6 +438,7 @@ impl Render for SettingsDialogView {
                     .child(
                         v_flex()
                             .w(px(220.0))
+                            .flex_shrink_0()
                             .h_full()
                             .rounded(px(8.0))
                             .border_1()
@@ -505,8 +506,11 @@ impl Render for SettingsDialogView {
                     )
                     .child(
                         div()
+                            .id("settings-section-content")
                             .flex_1()
+                            .min_w_0()
                             .h_full()
+                            .overflow_y_scroll()
                             .rounded(px(8.0))
                             .border_1()
                             .border_color(cx.theme().border)

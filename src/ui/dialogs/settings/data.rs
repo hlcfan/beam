@@ -284,7 +284,7 @@ fn folder_row(
         )
 }
 
-/// A read-only path. Long paths are cut off; the tooltip shows the full path.
+/// A read-only path. Long paths lose their middle; the tooltip shows the full path.
 fn path_field(id: &'static str, path: &Path, cx: &App) -> impl IntoElement {
     let full_path: SharedString = path.display().to_string().into();
     let tooltip = full_path.clone();
@@ -301,7 +301,14 @@ fn path_field(id: &'static str, path: &Path, cx: &App) -> impl IntoElement {
         .border_color(cx.theme().border)
         .bg(cx.theme().muted)
         .text_sm()
-        .child(div().w_full().truncate().child(full_path))
+        .child(
+            div()
+                .w_full()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis_middle()
+                .child(full_path),
+        )
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
         .test_support()
 }
