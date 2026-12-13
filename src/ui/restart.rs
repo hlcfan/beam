@@ -76,7 +76,7 @@ impl BeamView {
         match event {
             AppEvent::SyncCompleted { command_id, .. } if *command_id == pending.command_id => {
                 self.pending_restart = None;
-                cx.restart();
+                relaunch(cx);
             }
             AppEvent::SyncFailed {
                 command_id, error, ..
@@ -111,5 +111,70 @@ impl BeamView {
                 cx.notify();
             }
         }
+    }
+}
+
+/// Restarts Beam. gpui relaunches with `open <path>`, which starts a `.app`
+/// bundle normally but opens a bare executable, such as a `cargo` build, in
+/// Terminal. A bare executable on macOS is therefore started again directly,
+/// once this process has exited, with the same arguments and environment.
+fn relaunch(cx: &mut App) {
+    #[cfg(target_os = "macos")]
+    if let Ok(exe) = std::env::current_exe()
+        && app_bundle(&exe).is_none()
+    {
+        match spawn_direct_relaunch(&exe) {
+            Ok(()) => {
+                cx.quit();
+                return;
+            }
+            Err(error) => log::error!("direct relaunch failed, using gpui restart: {error}"),
+        }
+    }
+    cx.restart();
+}
+
+#[cfg(target_os = "macos")]
+fn spawn_direct_relaunch(exe: &std::path::Path) -> std::io::Result<()> {
+    use std::os::unix::process::CommandExt as _;
+    use std::process::{Command, Stdio};
+
+    const SCRIPT: &str = r#"while kill -0 "$0" 2>/dev/null; do sleep 0.1; done; exec "$@""#;
+    Command::new("/bin/sh")
+        .arg("-c")
+        .arg(SCRIPT)
+        .arg(std::process::id().to_string())
+        .arg(exe)
+        .args(std::env::args_os().skip(1))
+        .stdin(Stdio::null())
+        .process_group(0)
+        .spawn()
+        .map(|_| ())
+}
+
+/// The `.app` bundle that holds `exe`, if any.
+#[cfg(any(target_os = "macos", test))]
+fn app_bundle(exe: &std::path::Path) -> Option<&std::path::Path> {
+    exe.ancestors()
+        .find(|ancestor| ancestor.extension().is_some_and(|ext| ext == "app"))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::app_bundle;
+
+    #[test]
+    fn finds_the_bundle_around_an_app_executable() {
+        assert_eq!(
+            app_bundle(Path::new("/Applications/Beam.app/Contents/MacOS/beam")),
+            Some(Path::new("/Applications/Beam.app"))
+        );
+    }
+
+    #[test]
+    fn bare_executables_have_no_bundle() {
+        assert_eq!(app_bundle(Path::new("/repo/target/debug/beam")), None);
     }
 }
