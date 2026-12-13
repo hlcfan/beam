@@ -72,6 +72,7 @@ impl BeamView {
             self.current_workspace_paths = data_root.workspace_paths(&entry.path);
         }
         self.active_request_cache = None;
+        self.graphql = Default::default();
         self.request_body_editor_cache.clear();
         self.request_body_editor_cache_order.clear();
         self.request_url_editor_cache.clear();
@@ -125,6 +126,7 @@ impl BeamView {
                     self.clear_request_execution_state(*request_id);
                     self.request_file_index.remove(request_id);
                     self.request_view_histories.prune(*request_id);
+                    self.graphql.layouts.remove(request_id);
                     self.request_body_editor_cache.remove(request_id);
                     self.request_body_editor_cache_order
                         .retain(|id| id != request_id);

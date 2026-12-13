@@ -1579,3 +1579,170 @@ fn typing_in_a_blank_post_script_updates_the_script_tab_dot(cx: &mut TestAppCont
     }
     assert!(beam_view_render_count(&fixture, cx) - renders_before <= 1);
 }
+
+#[gpui_kit::test]
+fn graphql_variables_resize_format_and_survive_request_switch(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture_with_selected_request(cx);
+    let (first, other) = cx.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            let first = view
+                .shell
+                .workspace_tree
+                .selected_request_id()
+                .expect("selected");
+            let other = *view
+                .shell
+                .shared_store
+                .requests
+                .keys()
+                .find(|id| **id != first)
+                .expect("other");
+            view.request.method = HttpMethod::Post;
+            view.set_request_body_format(crate::ui::RequestBodyFormat::Graphql, window, cx);
+            view.request_body_editor.update(cx, |input, cx| {
+                input.replace_all("query Test { name }", window, cx)
+            });
+            (first, other)
+        })
+    });
+    draw(cx);
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    draw(cx);
+    let collapsed = snapshot(cx, "graphql-variables").bounds();
+    cx.simulate_click(collapsed.center(), Modifiers::default());
+    draw(cx);
+    let expanded = snapshot(cx, "graphql-variables").bounds();
+    assert!(expanded.top() < collapsed.top());
+    let start = point(expanded.center().x, expanded.top() - px(1.));
+    let end = point(start.x, start.y - px(40.));
+    cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(start, MouseButton::Left, Modifiers::default());
+    cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::default());
+    draw(cx);
+    cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    draw(cx);
+    let resized = snapshot(cx, "graphql-variables").bounds();
+    assert!(resized.top() < expanded.top(), "{expanded:?} {resized:?}");
+    let expanded = resized;
+    let zoom = snapshot(cx, "graphql-zoom").bounds();
+    cx.simulate_click(zoom.center(), Modifiers::default());
+    draw(cx);
+    assert!(snapshot(cx, "graphql-variables").bounds().top() < expanded.top());
+    cx.update(|window, cx| {
+        let editor = fixture
+            .view
+            .read(cx)
+            .graphql
+            .editor
+            .clone()
+            .expect("variables");
+        editor.update(cx, |input, cx| {
+            input.replace_all(r#"{"id":"{{user_id}}"}"#, window, cx)
+        });
+    });
+    draw(cx);
+    cx.update(|window, cx| {
+        fixture
+            .view
+            .update(cx, |view, cx| view.format_request_body(window, cx))
+    });
+    draw(cx);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert_eq!(
+        snapshot(cx, "graphql-variables").bounds().top(),
+        expanded.top()
+    );
+    // Switch before the debounce timer fires.
+    assert_eq!(save_request_count(&fixture), 0);
+    cx.update(|window, cx| {
+        fixture
+            .view
+            .update(cx, |view, cx| view.select_request(other, window, cx))
+    });
+    assert_eq!(save_request_count(&fixture), 1);
+    advance_clock_ms(cx, 400);
+    assert_eq!(save_request_count(&fixture), 0);
+    draw(cx);
+    fixture
+        .view
+        .read_with(cx, |view, _| assert!(view.graphql.editor.is_none()));
+    cx.update(|window, cx| {
+        fixture
+            .view
+            .update(cx, |view, cx| view.select_request(first, window, cx))
+    });
+    draw(cx);
+    assert_eq!(
+        snapshot(cx, "graphql-variables").bounds().top(),
+        expanded.top()
+    );
+    fixture.view.read_with(cx, |view, cx| {
+        let BodyConfig::Graphql {
+            query,
+            variables_json: Some(text),
+        } = &view.request.body
+        else {
+            panic!("missing variables")
+        };
+        assert_eq!(query, "query Test { name }");
+        assert!(text.contains('\n'), "{text}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(text).expect("JSON")["id"],
+            "{{user_id}}"
+        );
+        assert_eq!(
+            view.graphql
+                .editor
+                .as_ref()
+                .expect("editor")
+                .read(cx)
+                .value()
+                .to_string(),
+            *text
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn graphql_compact_pane_toggles_and_invalid_variables_block_send(cx: &mut TestAppContext) {
+    let (fixture, cx) = fixture_with_selected_request(cx);
+    cx.simulate_resize(size(px(800.), px(285.)));
+    cx.update(|window, cx| {
+        crate::ui::request::graphql::bind_keys(cx);
+        fixture.view.update(cx, |view, cx| {
+            view.request.method = HttpMethod::Post;
+            view.set_request_body_format(crate::ui::RequestBodyFormat::Graphql, window, cx);
+        });
+    });
+    draw(cx);
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    draw(cx);
+    let bottom = snapshot(cx, "graphql-variables").bounds().top();
+    cx.simulate_keystrokes("ctrl-shift-v");
+    draw(cx);
+    assert!(snapshot(cx, "graphql-variables").bounds().top() < bottom);
+    cx.update(|window, cx| {
+        assert!(find(window, &[], &gpui::ElementId::from("graphql-zoom")).is_none());
+        let editor = fixture
+            .view
+            .read(cx)
+            .graphql
+            .editor
+            .clone()
+            .expect("variables");
+        editor.update(cx, |input, cx| input.replace_all("[1,2]", window, cx));
+    });
+    draw(cx);
+    cx.simulate_keystrokes("escape");
+    draw(cx);
+    assert_eq!(snapshot(cx, "graphql-variables").bounds().top(), bottom);
+    cx.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            view.request.active_tab = RequestTab::Headers;
+            view.send_request(window, cx);
+            assert_eq!(view.request.active_tab, RequestTab::Body);
+            assert!(view.request_execution_states.is_empty());
+        })
+    });
+}

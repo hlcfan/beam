@@ -14,6 +14,7 @@ pub(super) struct BeamView {
     pub(super) request: RequestAuthoringState,
     pub(super) startup_messages: Vec<StartupMessage>,
     pub(super) url_input: Entity<InputState>,
+    pub(super) graphql: request::graphql::GraphqlPane,
     pub(super) request_body_editor: Entity<EditorState>,
     pub(super) response_body_editor: Entity<EditorState>,
     /// One host view per rendered input, keyed by the input's entity. See [`InputHost`].
@@ -248,6 +249,7 @@ impl BeamView {
             request,
             startup_messages,
             url_input,
+            graphql: Default::default(),
             request_body_editor,
             response_body_editor,
             input_hosts: RefCell::default(),
@@ -335,6 +337,7 @@ impl BeamView {
             url_completion: None,
             url_completion_pending: false,
         };
+        view.sync_graphql_editor(window, cx);
         view.resubscribe_request_body_editor(window, cx);
         view.resubscribe_request_url_editor(window, cx);
         view.refresh_active_request_cache();

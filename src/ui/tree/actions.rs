@@ -32,6 +32,10 @@ impl BeamView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Err(error) = self.flush_pending_request_save() {
+            window.push_notification(error, cx);
+            return;
+        }
         self.persist_current_response_scroll_offset(cx);
         self.pending_response_scroll_offset_persistence_due_at = None;
         self.shell.workspace_tree.select_request(request_id);

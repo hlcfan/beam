@@ -40,6 +40,7 @@ impl BeamView {
             input.focus(window, cx);
         });
 
+        self.sync_graphql_editor(window, cx);
         let body_language = body_editor_language(&self.request.body);
         let body_text = body_editor_text(&self.request.body);
         self.request_body_editor.update(cx, |input, cx| {

@@ -27,15 +27,7 @@ pub(in crate::ui) fn body_editor_text(body: &BodyConfig) -> String {
             .map(|field| format!("{}={}", field.name, field.value))
             .collect::<Vec<_>>()
             .join("\n"),
-        BodyConfig::Graphql {
-            query,
-            variables_json,
-        } => match variables_json {
-            Some(variables) if !variables.is_empty() => {
-                format!("query:\n{query}\n\nvariables:\n{variables}")
-            }
-            _ => query.clone(),
-        },
+        BodyConfig::Graphql { query, .. } => query.clone(),
     }
 }
 
@@ -133,13 +125,10 @@ pub(in crate::ui) fn body_with_updated_text(current: &BodyConfig, text: String) 
         BodyConfig::Multipart { .. } => BodyConfig::Multipart {
             fields: parse_form_body_fields(&text),
         },
-        BodyConfig::Graphql { .. } => {
-            let (query, variables_json) = parse_graphql_editor_text(&text);
-            BodyConfig::Graphql {
-                query,
-                variables_json,
-            }
-        }
+        BodyConfig::Graphql { variables_json, .. } => BodyConfig::Graphql {
+            query: text,
+            variables_json: variables_json.clone(),
+        },
     }
 }
 

@@ -98,6 +98,7 @@ impl BeamView {
         self.post_script_editor.update(cx, |input, cx| {
             input.set_value(next_script, window, cx);
         });
+        self.sync_graphql_editor(window, cx);
         self.sync_request_auth_inputs(window, cx);
         self.sync_response_pane_from_selection(window, cx);
     }
@@ -395,29 +396,32 @@ impl BeamView {
         if cx.background_executor().now() < due_at {
             return true;
         }
-        self.pending_request_save_due_at = None;
-        let Some((request_id, pane_data)) = self.sync_selected_request_pane_data() else {
-            return false;
-        };
-        self.refresh_active_request_cache();
-        match self.build_request_snapshot_for_save(request_id, pane_data) {
-            Ok(request_file) => {
-                let command = AppCommand::SaveRequest {
-                    request_file,
-                    command_id: next_command_id(),
-                };
-                if let Err(error) = self.publish_app_command(command) {
-                    log::error!("{error}");
-                    if error.starts_with("Backpressure:") {
-                        self.pending_request_save_due_at =
-                            Some(cx.background_executor().now() + Duration::from_millis(100));
-                    }
-                }
+        if let Err(error) = self.flush_pending_request_save() {
+            log::error!("{error}");
+            if error.starts_with("Backpressure:") {
+                self.pending_request_save_due_at =
+                    Some(cx.background_executor().now() + Duration::from_millis(100));
+            } else {
+                self.pending_request_save_due_at = None;
             }
-            Err(error) => log::error!("{error}"),
         }
-        self.request_save_in_flight = false;
         self.pending_request_save_due_at.is_some()
+    }
+
+    pub(in crate::ui) fn flush_pending_request_save(&mut self) -> Result<(), String> {
+        if self.pending_request_save_due_at.is_none() {
+            return Ok(());
+        }
+        if let Some((request_id, pane_data)) = self.sync_selected_request_pane_data() {
+            self.refresh_active_request_cache();
+            let request_file = self.build_request_snapshot_for_save(request_id, pane_data)?;
+            self.publish_app_command(AppCommand::SaveRequest {
+                request_file,
+                command_id: next_command_id(),
+            })?;
+        }
+        self.pending_request_save_due_at = None;
+        Ok(())
     }
 
     pub(in crate::ui) fn rebuild_request_param_inputs(
