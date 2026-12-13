@@ -655,7 +655,7 @@ impl Render for BeamView {
                     ),
             )
             .child(
-                h_flex().flex_1().w_full().child(
+                h_flex().flex_1().min_h_0().w_full().child(
                     h_resizable("beam-main-shell")
                         .child(
                             resizable_panel()
@@ -674,7 +674,7 @@ impl Render for BeamView {
                                 );
                             workspace
                                 .child(
-                                    div().flex_1().child(
+                                    div().flex_1().min_h_0().child(
                                         h_resizable("beam-workspace-split")
                                             .child(
                                                 resizable_panel()

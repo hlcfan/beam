@@ -20,7 +20,7 @@ actions!(
         ToggleSelectedFolder,
         SelectNextRequestInViewHistory,
         SelectPrevRequestInViewHistory,
-        ToggleGraphqlVariables,
+        FocusGraphqlVariables,
         ZoomGraphqlVariables,
         FormatRequestBody,
         FormatResponseBody,

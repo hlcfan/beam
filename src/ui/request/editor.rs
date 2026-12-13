@@ -1616,6 +1616,7 @@ impl BeamView {
         let editor_container = match self.request.active_tab {
             RequestTab::Body => div()
                 .flex_1()
+                .min_h_0()
                 .w_full()
                 .rounded(px(8.0))
                 .p_0()

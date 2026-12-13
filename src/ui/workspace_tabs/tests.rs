@@ -14,8 +14,8 @@ use gpui_kit as gpui;
 use gpui_kit::base::test_support::{ElementSnapshot, find};
 use gpui_kit::component::{Root, Theme, ThemeMode};
 use gpui_kit::{
-    AppContext as _, Entity, Modifiers, MouseButton, ScrollDelta, ScrollEvent, SharedString,
-    TestAppContext, TouchPhase, VisualTestContext, point, px, size,
+    AppContext as _, Entity, Focusable as _, Modifiers, MouseButton, ScrollDelta, ScrollEvent,
+    SharedString, TestAppContext, TouchPhase, VisualTestContext, point, px, size,
 };
 use std::sync::mpsc::{Receiver, sync_channel};
 use tempfile::TempDir;
@@ -1608,11 +1608,10 @@ fn graphql_variables_resize_format_and_survive_request_switch(cx: &mut TestAppCo
     draw(cx);
     cx.update(|window, cx| window.simulate_next_frame(cx));
     draw(cx);
-    let collapsed = snapshot(cx, "graphql-variables").bounds();
-    cx.simulate_click(collapsed.center(), Modifiers::default());
-    draw(cx);
     let expanded = snapshot(cx, "graphql-variables").bounds();
-    assert!(expanded.top() < collapsed.top());
+    let editor = snapshot(cx, "graphql-variables-editor").bounds();
+    assert!(editor.size.height > px(0.));
+    assert!(editor.top() >= expanded.bottom());
     let start = point(expanded.center().x, expanded.top() - px(1.));
     let end = point(start.x, start.y - px(40.));
     cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
@@ -1705,7 +1704,7 @@ fn graphql_variables_resize_format_and_survive_request_switch(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
-fn graphql_compact_pane_toggles_and_invalid_variables_block_send(cx: &mut TestAppContext) {
+fn graphql_compact_pane_shows_variables_and_blocks_invalid_sends(cx: &mut TestAppContext) {
     let (fixture, cx) = fixture_with_selected_request(cx);
     cx.simulate_resize(size(px(800.), px(285.)));
     cx.update(|window, cx| {
@@ -1718,12 +1717,21 @@ fn graphql_compact_pane_toggles_and_invalid_variables_block_send(cx: &mut TestAp
     draw(cx);
     cx.update(|window, cx| window.simulate_next_frame(cx));
     draw(cx);
-    let bottom = snapshot(cx, "graphql-variables").bounds().top();
+    let top = snapshot(cx, "graphql-variables").bounds().top();
+    let editor = snapshot(cx, "graphql-variables-editor").bounds();
+    assert!(
+        editor.size.height >= px(20.),
+        "editor {editor:?} top {top:?}"
+    );
+    let body = snapshot(cx, "graphql-body").bounds();
+    assert!(
+        editor.bottom() <= body.bottom() && body.bottom() <= px(285.) && top > body.top(),
+        "body {body:?} top {top:?} editor {editor:?}"
+    );
     cx.simulate_keystrokes("ctrl-shift-v");
     draw(cx);
-    assert!(snapshot(cx, "graphql-variables").bounds().top() < bottom);
+    assert_eq!(snapshot(cx, "graphql-variables").bounds().top(), top);
     cx.update(|window, cx| {
-        assert!(find(window, &[], &gpui::ElementId::from("graphql-zoom")).is_none());
         let editor = fixture
             .view
             .read(cx)
@@ -1731,12 +1739,13 @@ fn graphql_compact_pane_toggles_and_invalid_variables_block_send(cx: &mut TestAp
             .editor
             .clone()
             .expect("variables");
+        assert!(editor.focus_handle(cx).is_focused(window));
         editor.update(cx, |input, cx| input.replace_all("[1,2]", window, cx));
     });
     draw(cx);
     cx.simulate_keystrokes("escape");
     draw(cx);
-    assert_eq!(snapshot(cx, "graphql-variables").bounds().top(), bottom);
+    assert_eq!(snapshot(cx, "graphql-variables").bounds().top(), top);
     cx.update(|window, cx| {
         fixture.view.update(cx, |view, cx| {
             view.request.active_tab = RequestTab::Headers;

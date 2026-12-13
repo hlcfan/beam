@@ -1,4 +1,5 @@
 use super::super::*;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::{
     IconName,
     input::Escape,
@@ -10,26 +11,18 @@ pub(in crate::ui) struct GraphqlPane {
     pub(in crate::ui) editor: Option<Entity<EditorState>>,
     subscription: Option<Subscription>,
     pub(in crate::ui) layouts: HashMap<Ulid, Layout>,
-    height: Pixels,
     label: String,
     invalid: bool,
 }
 
 pub(in crate::ui) struct Layout {
-    mode: Mode,
+    maximized: bool,
     split: Entity<ResizableState>,
-}
-
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Mode {
-    Closed,
-    Split,
-    Maximized,
 }
 
 pub(in crate::ui) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("ctrl-shift-v", ToggleGraphqlVariables, Some("GraphqlBody")),
+        KeyBinding::new("ctrl-shift-v", FocusGraphqlVariables, Some("GraphqlBody")),
         KeyBinding::new("ctrl-shift-m", ZoomGraphqlVariables, Some("GraphqlBody")),
     ]);
 }
@@ -83,7 +76,7 @@ impl BeamView {
         self.graphql.editor = Some(editor);
         let id = self.graphql_request_id();
         self.graphql.layouts.entry(id).or_insert_with(|| Layout {
-            mode: Mode::Closed,
+            maximized: false,
             split: cx.new(|_| ResizableState::default()),
         });
     }
@@ -131,152 +124,115 @@ impl BeamView {
         let Some(layout) = self.graphql.layouts.get(&self.graphql_request_id()) else {
             return self.render_body_input(&self.request_body_editor, cx);
         };
-        let mode = layout.mode;
-        let open = mode != Mode::Closed;
-        let compact = self.graphql.height < rems(14.).to_pixels(cx.theme().font_size);
-        let full = open && (compact || mode == Mode::Maximized);
+        let full = layout.maximized;
         let header = h_flex()
+            .id("graphql-variables")
+            .test_support()
             .w_full()
             .flex_shrink_0()
+            .px_2()
             .border_t_1()
             .border_color(cx.theme().border)
             .child(
-                Button::new("graphql-variables")
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .text_color(if self.graphql.invalid {
+                        cx.theme().danger
+                    } else {
+                        cx.theme().muted_foreground
+                    })
+                    .child(self.graphql.label.clone()),
+            )
+            .child(
+                Button::new("graphql-zoom")
                     .small()
                     .ghost()
                     .cursor_pointer()
-                    .icon(Icon::default().path(if open {
-                        "icons/chevron-down.svg"
+                    .icon(if full {
+                        IconName::Minimize
                     } else {
-                        "icons/chevron-right.svg"
-                    }))
-                    .label(self.graphql.label.clone())
-                    .tooltip("Toggle variables (Ctrl+Shift+V)")
-                    .when(self.graphql.invalid, |button| {
-                        button.text_color(cx.theme().danger)
+                        IconName::Maximize
                     })
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.toggle_variables(false, window, cx)),
-                    ),
-            )
-            .child(div().flex_1())
-            .when(open && !compact, |row| {
-                row.child(
-                    Button::new("graphql-zoom")
-                        .small()
-                        .ghost()
-                        .cursor_pointer()
-                        .icon(if full {
-                            IconName::Minimize
-                        } else {
-                            IconName::Maximize
-                        })
-                        .tooltip(if full {
-                            "Restore variables (Esc)"
-                        } else {
-                            "Maximize variables (Ctrl+Shift+M)"
-                        })
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.toggle_variables(true, window, cx)
-                        })),
-                )
-            });
-        let mut container = v_flex()
+                    .tooltip(if full {
+                        "Restore variables (Esc)"
+                    } else {
+                        "Maximize variables (Ctrl+Shift+M)"
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| this.zoom_variables(window, cx))),
+            );
+        let container = v_flex()
             .size_full()
             .min_h_0()
             .overflow_hidden()
-            .relative()
+            .id("graphql-body")
+            .test_support()
             .key_context("GraphqlBody")
-            .on_action(cx.listener(|this, _: &ToggleGraphqlVariables, window, cx| {
-                this.toggle_variables(false, window, cx)
-            }))
+            .on_action(
+                cx.listener(move |this, _: &FocusGraphqlVariables, window, cx| {
+                    if let Some(editor) = &this.graphql.editor {
+                        if !full && editor.focus_handle(cx).is_focused(window) {
+                            this.focus_body_editor(window, cx);
+                        } else {
+                            editor.update(cx, |input, cx| input.focus(window, cx));
+                        }
+                    }
+                }),
+            )
             .on_action(cx.listener(|this, _: &ZoomGraphqlVariables, window, cx| {
-                this.toggle_variables(true, window, cx)
+                this.zoom_variables(window, cx)
             }))
             .on_action(cx.listener(move |this, _: &Escape, window, cx| {
-                if open {
-                    this.toggle_variables(full && !compact, window, cx)
+                if full {
+                    this.zoom_variables(window, cx)
                 } else {
                     cx.propagate()
                 }
             }));
-        let view = cx.weak_entity();
-        let height = self.graphql.height;
-        container = container.child(
-            canvas(
-                move |bounds, window, _| {
-                    if height != bounds.size.height {
-                        let view = view.clone();
-                        window.on_next_frame(move |_, cx| {
-                            let _ = view.update(cx, |this, cx| {
-                                this.graphql.height = bounds.size.height;
-                                cx.notify();
-                            });
-                        });
-                    }
-                },
-                |_, _, _, _| {},
-            )
-            .absolute()
-            .size_full(),
-        );
-        let query = &self.request_body_editor;
-        if !open {
-            return container
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .child(self.render_body_input(query, cx)),
-                )
-                .child(header)
-                .into_any_element();
-        }
         let variables =
-            v_flex()
-                .size_full()
-                .min_h_0()
-                .child(header)
-                .child(div().flex_1().min_h_0().child(
-                    self.render_body_input(
+            v_flex().size_full().min_h_0().child(header).child(
+                div()
+                    .id("graphql-variables-editor")
+                    .test_support()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_body_input(
                         self.graphql.editor.as_ref().expect("GraphQL editor"),
                         cx,
-                    ),
-                ));
+                    )),
+            );
         if full {
             return container.child(variables).into_any_element();
         }
-        let min = rems(6.).to_pixels(cx.theme().font_size);
+        let font_size = cx.theme().font_size;
         container
             .child(
                 v_resizable("graphql-split")
                     .with_state(&layout.split)
                     .child(
                         resizable_panel()
-                            .size_range(min..Pixels::MAX)
-                            .child(self.render_body_input(query, cx)),
+                            .flex_basis(relative(0.7))
+                            .size_range(rems(1.5).to_pixels(font_size)..Pixels::MAX)
+                            .child(self.render_body_input(&self.request_body_editor, cx)),
                     )
                     .child(
                         resizable_panel()
-                            .size((height * 0.3).max(min))
-                            .size_range(min..Pixels::MAX)
+                            .flex_basis(relative(0.3))
+                            .size_range(rems(3.25).to_pixels(font_size)..Pixels::MAX)
                             .child(variables),
                     ),
             )
             .into_any_element()
     }
 
-    fn toggle_variables(&mut self, zoom: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn zoom_variables(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.graphql_request_id();
         let Some(layout) = self.graphql.layouts.get_mut(&id) else {
             return;
         };
-        layout.mode = match (layout.mode, zoom) {
-            (Mode::Maximized, true) => Mode::Split,
-            (_, true) => Mode::Maximized,
-            (Mode::Closed, false) => Mode::Split,
-            (_, false) => Mode::Closed,
-        };
+        layout.maximized = !layout.maximized;
         self.focus_body_editor(window, cx);
         cx.notify();
     }
@@ -290,7 +246,7 @@ impl BeamView {
                 self.graphql
                     .layouts
                     .get(&self.graphql_request_id())
-                    .is_some_and(|layout| layout.mode != Mode::Closed)
+                    .is_some_and(|layout| layout.maximized)
             })
             .unwrap_or(&self.request_body_editor);
         target.update(cx, |input, cx| input.focus(window, cx));
