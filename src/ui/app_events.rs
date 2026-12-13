@@ -126,7 +126,7 @@ impl BeamView {
                     self.clear_request_execution_state(*request_id);
                     self.request_file_index.remove(request_id);
                     self.request_view_histories.prune(*request_id);
-                    self.graphql.layouts.remove(request_id);
+                    self.graphql.remove_request(*request_id);
                     self.request_body_editor_cache.remove(request_id);
                     self.request_body_editor_cache_order
                         .retain(|id| id != request_id);

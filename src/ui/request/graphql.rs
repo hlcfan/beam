@@ -21,6 +21,8 @@ pub(in crate::ui) const ZOOM_SHORTCUT: &str = if cfg!(target_os = "macos") {
 pub(in crate::ui) struct GraphqlPane {
     pub(in crate::ui) editor: Option<Entity<EditorState>>,
     subscription: Option<Subscription>,
+    editors: HashMap<Ulid, Entity<EditorState>>,
+    editor_order: Vec<Ulid>,
     pub(in crate::ui) layouts: HashMap<Ulid, Layout>,
     label: String,
     invalid: bool,
@@ -55,27 +57,47 @@ impl BeamView {
     ) {
         self.graphql.subscription = None;
         self.graphql.editor = None;
+        let id = self.graphql_request_id();
+        let cached = self.graphql.take_editor(id);
         let BodyConfig::Graphql { variables_json, .. } = &self.request.body else {
             return;
         };
         let text = variables_json.as_deref().unwrap_or_default();
         self.graphql.update_label(text);
-        let editor = cx.new(|cx| {
-            EditorState::new(window, cx)
-                .language("json")
-                .line_number(true)
-                .searchable(true)
-                .soft_wrap(self.shell.theme.wrap_body_editor)
-                .wrapping_indent(Self::editor_wrapping_indent(
-                    self.shell.theme.wrapping_indent,
-                ))
-                .tab_size(TabSize {
-                    tab_size: 2,
-                    hard_tabs: false,
-                })
-                .placeholder("Enter a JSON object...")
-                .default_value(text.to_owned())
-        });
+        let wrap = self.shell.theme.wrap_body_editor;
+        let indent = Self::editor_wrapping_indent(self.shell.theme.wrapping_indent);
+        let editor = if let Some(editor) = cached.filter(|editor| {
+            let value = editor.read(cx).value();
+            value.as_ref() == text || (text.is_empty() && value.trim().is_empty())
+        }) {
+            editor.update(cx, |input, cx| {
+                input.set_soft_wrap(wrap, window, cx);
+                input.set_wrapping_indent(indent, window, cx);
+            });
+            editor
+        } else {
+            cx.new(|cx| {
+                EditorState::new(window, cx)
+                    .language("json")
+                    .line_number(true)
+                    .searchable(true)
+                    .soft_wrap(wrap)
+                    .wrapping_indent(indent)
+                    .tab_size(TabSize {
+                        tab_size: 2,
+                        hard_tabs: false,
+                    })
+                    .placeholder("Enter a JSON object...")
+                    .default_value(text.to_owned())
+            })
+        };
+        Self::insert_editor_cache_entry(
+            &mut self.graphql.editors,
+            &mut self.graphql.editor_order,
+            super::editor::BODY_EDITOR_CACHE_CAP,
+            id,
+            editor.clone(),
+        );
         self.graphql.subscription = Some(cx.subscribe(
             &editor,
             |this, editor, event: &InputEvent, cx| {
@@ -94,7 +116,6 @@ impl BeamView {
             },
         ));
         self.graphql.editor = Some(editor);
-        let id = self.graphql_request_id();
         self.graphql.layouts.entry(id).or_insert_with(|| Layout {
             maximized: false,
             split: cx.new(|_| ResizableState::default()),
@@ -285,6 +306,17 @@ impl BeamView {
 }
 
 impl GraphqlPane {
+    pub(in crate::ui) fn remove_request(&mut self, id: Ulid) {
+        self.layouts.remove(&id);
+        self.take_editor(id);
+    }
+
+    fn take_editor(&mut self, id: Ulid) -> Option<Entity<EditorState>> {
+        let editor = self.editors.remove(&id)?;
+        self.editor_order.retain(|key| *key != id);
+        Some(editor)
+    }
+
     fn update_label(&mut self, text: &str) -> bool {
         let (label, invalid) = match variable_count(text) {
             Ok(0) => ("Variables".into(), false),

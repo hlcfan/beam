@@ -1652,6 +1652,15 @@ fn graphql_variables_resize_format_and_survive_request_switch(cx: &mut TestAppCo
         snapshot(cx, "graphql-variables").bounds().top(),
         expanded.top()
     );
+    let variables = fixture.view.read_with(cx, |view, _| {
+        view.graphql.editor.clone().expect("variables")
+    });
+    let formatted = variables.read_with(cx, |input, _| input.value());
+    cx.update(|window, cx| {
+        variables.update(cx, |input, cx| input.insert(" ", window, cx));
+    });
+    draw(cx);
+    let selection = variables.read_with(cx, |input, _| input.selected_range());
     // Switch before the debounce timer fires.
     assert_eq!(save_request_count(&fixture), 0);
     cx.update(|window, cx| {
@@ -1677,6 +1686,21 @@ fn graphql_variables_resize_format_and_survive_request_switch(cx: &mut TestAppCo
         expanded.top()
     );
     fixture.view.read_with(cx, |view, cx| {
+        assert_eq!(view.graphql.editor.as_ref(), Some(&variables));
+        assert_ne!(variables.read(cx).value(), formatted);
+        assert_eq!(variables.read(cx).selected_range(), selection);
+    });
+    cx.update(|window, cx| {
+        variables.update(cx, |input, cx| input.focus(window, cx));
+    });
+    draw(cx);
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-z"
+    } else {
+        "ctrl-z"
+    });
+    draw(cx);
+    fixture.view.read_with(cx, |view, cx| {
         let BodyConfig::Graphql {
             query,
             variables_json: Some(text),
@@ -1684,6 +1708,7 @@ fn graphql_variables_resize_format_and_survive_request_switch(cx: &mut TestAppCo
         else {
             panic!("missing variables")
         };
+        assert_eq!(text.as_str(), formatted.as_ref());
         assert_eq!(query, "query Test { name }");
         assert!(text.contains('\n'), "{text}");
         assert_eq!(
@@ -1700,6 +1725,18 @@ fn graphql_variables_resize_format_and_survive_request_switch(cx: &mut TestAppCo
                 .to_string(),
             *text
         );
+    });
+    cx.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            let BodyConfig::Graphql { variables_json, .. } = &mut view.request.body else {
+                panic!("expected GraphQL")
+            };
+            *variables_json = Some(r#"{"id":42}"#.into());
+            view.sync_graphql_editor(window, cx);
+            let replacement = view.graphql.editor.as_ref().expect("replacement");
+            assert_ne!(replacement, &variables);
+            assert_eq!(replacement.read(cx).value().as_ref(), r#"{"id":42}"#);
+        })
     });
 }
 
