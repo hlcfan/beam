@@ -6,6 +6,17 @@ use gpui_kit::component::{
     resizable::{ResizableState, v_resizable},
 };
 
+pub(in crate::ui) const FOCUS_SHORTCUT: &str = if cfg!(target_os = "macos") {
+    "shift-cmd-v"
+} else {
+    "ctrl-shift-v"
+};
+pub(in crate::ui) const ZOOM_SHORTCUT: &str = if cfg!(target_os = "macos") {
+    "shift-cmd-m"
+} else {
+    "ctrl-shift-m"
+};
+
 #[derive(Default)]
 pub(in crate::ui) struct GraphqlPane {
     pub(in crate::ui) editor: Option<Entity<EditorState>>,
@@ -31,8 +42,8 @@ pub(in crate::ui) fn register_highlights() {
 
 pub(in crate::ui) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
-        KeyBinding::new("ctrl-shift-v", FocusGraphqlVariables, Some("GraphqlBody")),
-        KeyBinding::new("ctrl-shift-m", ZoomGraphqlVariables, Some("GraphqlBody")),
+        KeyBinding::new(FOCUS_SHORTCUT, FocusGraphqlVariables, Some("GraphqlBody")),
+        KeyBinding::new(ZOOM_SHORTCUT, ZoomGraphqlVariables, Some("GraphqlBody")),
     ]);
 }
 
@@ -165,11 +176,15 @@ impl BeamView {
                     } else {
                         IconName::Maximize
                     })
-                    .tooltip(if full {
-                        "Restore variables (Esc)"
-                    } else {
-                        "Maximize variables (Ctrl+Shift+M)"
-                    })
+                    .tooltip_with_action(
+                        if full {
+                            "Restore variables (Esc)"
+                        } else {
+                            "Maximize variables"
+                        },
+                        &ZoomGraphqlVariables,
+                        Some("GraphqlBody"),
+                    )
                     .on_click(cx.listener(|this, _, window, cx| this.zoom_variables(window, cx))),
             );
         let container = v_flex()

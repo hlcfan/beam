@@ -1728,7 +1728,12 @@ fn graphql_compact_pane_shows_variables_and_blocks_invalid_sends(cx: &mut TestAp
         editor.bottom() <= body.bottom() && body.bottom() <= px(285.) && top > body.top(),
         "body {body:?} top {top:?} editor {editor:?}"
     );
-    cx.simulate_keystrokes("ctrl-shift-v");
+    let (focus, zoom) = if cfg!(target_os = "macos") {
+        ("cmd-shift-v", "cmd-shift-m")
+    } else {
+        ("ctrl-shift-v", "ctrl-shift-m")
+    };
+    cx.simulate_keystrokes(focus);
     draw(cx);
     assert_eq!(snapshot(cx, "graphql-variables").bounds().top(), top);
     cx.update(|window, cx| {
@@ -1743,6 +1748,9 @@ fn graphql_compact_pane_shows_variables_and_blocks_invalid_sends(cx: &mut TestAp
         editor.update(cx, |input, cx| input.replace_all("[1,2]", window, cx));
     });
     draw(cx);
+    cx.simulate_keystrokes(zoom);
+    draw(cx);
+    assert!(snapshot(cx, "graphql-variables").bounds().top() < top);
     cx.simulate_keystrokes("escape");
     draw(cx);
     assert_eq!(snapshot(cx, "graphql-variables").bounds().top(), top);
