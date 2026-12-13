@@ -338,7 +338,7 @@ mod tests {
 
         super::register_highlights();
         let query = r#"query FindUser($id: ID!) {
-          user(id: $id, limit: 5, search: "Ada") @include(if: true) {
+          profile: user(id: $id, limit: 5, search: "Ada") @include(if: true) {
             ...Details
           }
         }
@@ -358,17 +358,20 @@ mod tests {
             let styles = highlighter.styles(&(0..query.len()), theme.as_ref());
             for (token, capture) in [
                 ("query", "keyword"),
-                ("FindUser", "function"),
+                ("FindUser", "title"),
                 ("$id", "variable.special"),
                 ("ID", "type"),
-                ("user", "property"),
+                ("profile", "string.special.symbol"),
+                ("user", "constructor"),
+                ("name", "function"),
+                ("include", "constant"),
                 ("limit", "attribute"),
                 ("5", "number"),
                 ("\"Ada\"", "string"),
                 ("true", "boolean"),
                 ("# Profile", "comment"),
                 ("fragment", "keyword"),
-                ("Details", "function"),
+                ("Details", "title"),
             ] {
                 let offset = query.find(token).expect("token in query");
                 let (_, style) = styles
