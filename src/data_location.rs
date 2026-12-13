@@ -108,6 +108,201 @@ pub fn clear_location_file(path: &Path) -> Result<()> {
     }
 }
 
+/// What a picked folder holds, relative to the current data root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TargetKind {
+    /// The current data root.
+    Current,
+    /// A folder with a `workspaces.toml`.
+    ExistingData,
+    /// An empty folder, or one that does not exist yet.
+    Empty,
+}
+
+/// How to switch to a new data root.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataRootChange {
+    /// Copy the current data into an empty folder, then use it.
+    Move,
+    /// Use an empty folder; Beam creates a default workspace there.
+    StartEmpty,
+    /// Use a folder that already holds Beam data.
+    UseExisting,
+}
+
+/// Checks a picked folder against the current data root. Errors are user-facing.
+pub fn classify_target(
+    current_root: &Path,
+    picked: &Path,
+) -> std::result::Result<TargetKind, String> {
+    if !picked.is_absolute() {
+        return Err("Choose an absolute folder path.".into());
+    }
+    let current = canonical_path(current_root)?;
+    let target = canonical_path(picked)?;
+    if target == current {
+        return Ok(TargetKind::Current);
+    }
+    if target.starts_with(&current) || current.starts_with(&target) {
+        return Err("Choose a folder outside the current data folder.".into());
+    }
+    if target.exists() && !target.is_dir() {
+        return Err("Choose a folder, not a file.".into());
+    }
+    if target.join(paths::WORKSPACES_REGISTRY_FILE_NAME).is_file() {
+        check_writable(&target)?;
+        return Ok(TargetKind::ExistingData);
+    }
+    if !is_empty_folder(&target)? {
+        return Err("Choose an empty folder or one that holds Beam data.".into());
+    }
+    if target.exists() {
+        check_writable(&target)?;
+    }
+    Ok(TargetKind::Empty)
+}
+
+/// Switches the recorded data root to `target`. `Move` copies the current data
+/// first and leaves the old folder in place. The location file is written only
+/// after the copy succeeds, so a failure leaves the current folder in use.
+pub fn apply_change(
+    active: &ResolvedDataRoot,
+    target: &Path,
+    change: DataRootChange,
+) -> std::result::Result<(), String> {
+    if active.source == DataRootSource::Portable {
+        return Err("Beam is running in portable mode.".into());
+    }
+    let location_file = active
+        .location_file
+        .as_deref()
+        .ok_or("Beam cannot find the system config folder.")?;
+    let kind = classify_target(&active.paths.root, target)?;
+    let target = canonical_path(target)?;
+    match (change, kind) {
+        (DataRootChange::Move, TargetKind::Empty) => copy_data_root(&active.paths.root, &target)?,
+        (DataRootChange::StartEmpty, TargetKind::Empty) => {
+            fs::create_dir_all(&target)
+                .map_err(|error| format!("Could not create {}: {error}", target.display()))?;
+        }
+        (DataRootChange::UseExisting, TargetKind::ExistingData) => {}
+        (_, TargetKind::Current) => return Ok(()),
+        _ => return Err("The folder changed since you picked it. Pick it again.".into()),
+    }
+    let record = if target == canonical_path(&active.default_root)? {
+        clear_location_file(location_file)
+    } else {
+        write_location_file(location_file, &target)
+    };
+    record.map_err(|error| format!("Could not save the data folder location: {error}"))
+}
+
+/// Resolves symlinks, including for a path whose last parts do not exist yet.
+fn canonical_path(path: &Path) -> std::result::Result<PathBuf, String> {
+    let mut existing = path;
+    let mut missing = Vec::new();
+    loop {
+        match fs::canonicalize(existing) {
+            Ok(mut resolved) => {
+                for name in missing.iter().rev() {
+                    resolved.push(name);
+                }
+                return Ok(resolved);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                let name = existing
+                    .file_name()
+                    .ok_or_else(|| format!("Invalid folder path: {}", path.display()))?;
+                missing.push(name.to_os_string());
+                existing = existing
+                    .parent()
+                    .ok_or_else(|| format!("Invalid folder path: {}", path.display()))?;
+            }
+            Err(error) => return Err(format!("Cannot open {}: {error}", path.display())),
+        }
+    }
+}
+
+/// A missing folder counts as empty. Finder's `.DS_Store` is ignored.
+fn is_empty_folder(path: &Path) -> std::result::Result<bool, String> {
+    let entries = match fs::read_dir(path) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(true),
+        Err(error) => return Err(format!("Cannot open {}: {error}", path.display())),
+    };
+    for entry in entries {
+        let entry = entry.map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
+        if entry.file_name() != ".DS_Store" {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn check_writable(path: &Path) -> std::result::Result<(), String> {
+    let probe = path.join(format!(".beam-write-check-{}", ulid::Ulid::new()));
+    fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&probe)
+        .map_err(|_| "Beam cannot write to this folder.".to_string())?;
+    let _ = fs::remove_file(&probe);
+    Ok(())
+}
+
+/// Copies every file and folder under `from` into `to`, then checks that each
+/// copied file has the same size. Symlinks are skipped.
+fn copy_data_root(from: &Path, to: &Path) -> std::result::Result<(), String> {
+    let files = list_files(from)?;
+    fs::create_dir_all(to)
+        .map_err(|error| format!("Could not create {}: {error}", to.display()))?;
+    for (relative, _) in &files {
+        let destination = to.join(relative);
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| format!("Could not create {}: {error}", parent.display()))?;
+        }
+        fs::copy(from.join(relative), &destination)
+            .map_err(|error| format!("Could not copy {}: {error}", relative.display()))?;
+    }
+    for (relative, size) in &files {
+        let copied = fs::metadata(to.join(relative)).map(|meta| meta.len()).ok();
+        if copied != Some(*size) {
+            return Err(format!("Copy check failed for {}.", relative.display()));
+        }
+    }
+    Ok(())
+}
+
+/// Regular files under `root`, relative to it, with their sizes.
+fn list_files(root: &Path) -> std::result::Result<Vec<(PathBuf, u64)>, String> {
+    let mut files = Vec::new();
+    let mut pending = vec![PathBuf::new()];
+    while let Some(relative) = pending.pop() {
+        let folder = root.join(&relative);
+        let entries = fs::read_dir(&folder)
+            .map_err(|error| format!("Cannot open {}: {error}", folder.display()))?;
+        for entry in entries {
+            let entry =
+                entry.map_err(|error| format!("Cannot open {}: {error}", folder.display()))?;
+            let file_type = entry
+                .file_type()
+                .map_err(|error| format!("Cannot open {}: {error}", entry.path().display()))?;
+            let child = relative.join(entry.file_name());
+            if file_type.is_dir() {
+                pending.push(child);
+            } else if file_type.is_file() {
+                let size = entry
+                    .metadata()
+                    .map_err(|error| format!("Cannot open {}: {error}", entry.path().display()))?
+                    .len();
+                files.push((child, size));
+            }
+        }
+    }
+    Ok(files)
+}
+
 struct Inputs {
     install_dir: Option<PathBuf>,
     home_dir: Option<PathBuf>,
@@ -177,9 +372,10 @@ mod tests {
     use tempfile::tempdir;
 
     use super::{
-        DataRootSource, Inputs, clear_location_file, read_location_file, resolve,
-        write_location_file,
+        DataRootChange, DataRootSource, Inputs, ResolvedDataRoot, TargetKind, apply_change,
+        classify_target, clear_location_file, read_location_file, resolve, write_location_file,
     };
+    use crate::paths::DataRootPaths;
 
     fn inputs(base: &Path) -> Inputs {
         Inputs {
@@ -313,5 +509,173 @@ mod tests {
         )
         .expect("write");
         assert!(read_location_file(&file).is_err());
+    }
+
+    /// A current data root with one workspace, one nested request and a symlink.
+    fn seeded_root(base: &Path) -> PathBuf {
+        let root = base.join("current");
+        std::fs::create_dir_all(root.join("default").join("folder")).expect("create");
+        std::fs::write(root.join("workspaces.toml"), "registry").expect("write");
+        std::fs::write(
+            root.join("default").join("folder").join("a.request.toml"),
+            "request body",
+        )
+        .expect("write");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(base, root.join("link")).expect("symlink");
+        root
+    }
+
+    fn active_at(base: &Path, root: PathBuf) -> ResolvedDataRoot {
+        ResolvedDataRoot {
+            paths: DataRootPaths::new(root, base.join("local"), base.join("logs")),
+            source: DataRootSource::Default,
+            default_root: base.join("home").join("beam"),
+            location_file: Some(base.join("config").join("data-location.toml")),
+            warning: None,
+        }
+    }
+
+    #[test]
+    fn classifies_picked_folders() {
+        let dir = tempdir().expect("tempdir");
+        let base = dir.path();
+        let current = seeded_root(base);
+
+        assert_eq!(classify_target(&current, &current), Ok(TargetKind::Current));
+        assert_eq!(
+            classify_target(&current, &base.join("new")),
+            Ok(TargetKind::Empty)
+        );
+
+        let empty = base.join("empty");
+        std::fs::create_dir(&empty).expect("create");
+        std::fs::write(empty.join(".DS_Store"), "").expect("write");
+        assert_eq!(classify_target(&current, &empty), Ok(TargetKind::Empty));
+
+        let existing = base.join("existing");
+        std::fs::create_dir(&existing).expect("create");
+        std::fs::write(existing.join("workspaces.toml"), "").expect("write");
+        assert_eq!(
+            classify_target(&current, &existing),
+            Ok(TargetKind::ExistingData)
+        );
+
+        let other = base.join("other");
+        std::fs::create_dir(&other).expect("create");
+        std::fs::write(other.join("notes.txt"), "").expect("write");
+        assert!(classify_target(&current, &other).is_err());
+
+        assert!(classify_target(&current, &current.join("default")).is_err());
+        assert!(classify_target(&current, base).is_err());
+        assert!(classify_target(&current, Path::new("relative")).is_err());
+
+        let file = base.join("file");
+        std::fs::write(&file, "").expect("write");
+        assert!(classify_target(&current, &file).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn classifies_a_symlink_to_the_current_root_as_current() {
+        let dir = tempdir().expect("tempdir");
+        let current = seeded_root(dir.path());
+        let alias = dir.path().join("alias");
+        std::os::unix::fs::symlink(&current, &alias).expect("symlink");
+        assert_eq!(classify_target(&current, &alias), Ok(TargetKind::Current));
+    }
+
+    #[test]
+    fn move_copies_data_records_the_target_and_keeps_the_source() {
+        let dir = tempdir().expect("tempdir");
+        let base = dir.path();
+        let active = active_at(base, seeded_root(base));
+        let target = base.join("synced");
+
+        apply_change(&active, &target, DataRootChange::Move).expect("move");
+
+        let target = std::fs::canonicalize(&target).expect("canonical");
+        assert_eq!(
+            std::fs::read_to_string(target.join("default/folder/a.request.toml")).expect("read"),
+            "request body"
+        );
+        assert!(target.join("workspaces.toml").is_file());
+        assert!(!target.join("link").exists(), "symlinks are skipped");
+        assert!(active.paths.root.join("workspaces.toml").is_file());
+        let recorded = read_location_file(active.location_file.as_deref().unwrap())
+            .expect("read")
+            .expect("present");
+        assert_eq!(recorded.data_root, target);
+    }
+
+    #[test]
+    fn failed_move_records_nothing() {
+        let dir = tempdir().expect("tempdir");
+        let base = dir.path();
+        let mut active = active_at(base, seeded_root(base));
+        // A data root that is gone makes the copy fail.
+        active.paths.root = base.join("vanished");
+
+        assert!(apply_change(&active, &base.join("target"), DataRootChange::Move).is_err());
+        assert!(!active.location_file.as_deref().unwrap().exists());
+    }
+
+    #[test]
+    fn use_existing_and_start_empty_record_the_target() {
+        let dir = tempdir().expect("tempdir");
+        let base = dir.path();
+        let active = active_at(base, seeded_root(base));
+        let location_file = active.location_file.clone().unwrap();
+
+        let existing = base.join("existing");
+        std::fs::create_dir(&existing).expect("create");
+        std::fs::write(existing.join("workspaces.toml"), "").expect("write");
+        apply_change(&active, &existing, DataRootChange::UseExisting).expect("use existing");
+        let recorded = read_location_file(&location_file)
+            .expect("read")
+            .expect("present");
+        assert_eq!(
+            recorded.data_root,
+            std::fs::canonicalize(&existing).unwrap()
+        );
+
+        let fresh = base.join("fresh");
+        apply_change(&active, &fresh, DataRootChange::StartEmpty).expect("start empty");
+        assert!(fresh.is_dir());
+        let recorded = read_location_file(&location_file)
+            .expect("read")
+            .expect("present");
+        assert_eq!(recorded.data_root, std::fs::canonicalize(&fresh).unwrap());
+    }
+
+    #[test]
+    fn change_must_match_what_the_folder_holds() {
+        let dir = tempdir().expect("tempdir");
+        let base = dir.path();
+        let active = active_at(base, seeded_root(base));
+        assert!(apply_change(&active, &base.join("new"), DataRootChange::UseExisting).is_err());
+        assert!(!active.location_file.as_deref().unwrap().exists());
+    }
+
+    #[test]
+    fn switching_to_the_default_root_clears_the_location_file() {
+        let dir = tempdir().expect("tempdir");
+        let base = dir.path();
+        let active = active_at(base, seeded_root(base));
+        let location_file = active.location_file.clone().unwrap();
+        write_location_file(&location_file, &active.paths.root).expect("write");
+
+        apply_change(&active, &active.default_root, DataRootChange::Move).expect("move");
+        assert!(!location_file.exists());
+        assert!(active.default_root.join("workspaces.toml").is_file());
+    }
+
+    #[test]
+    fn portable_mode_refuses_changes() {
+        let dir = tempdir().expect("tempdir");
+        let base = dir.path();
+        let mut active = active_at(base, seeded_root(base));
+        active.source = DataRootSource::Portable;
+        assert!(apply_change(&active, &base.join("new"), DataRootChange::Move).is_err());
     }
 }
