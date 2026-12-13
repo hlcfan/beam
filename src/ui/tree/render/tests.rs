@@ -54,6 +54,33 @@ fn request_row_action_keeps_accessibility_labels_without_tooltips(cx: &mut TestA
                 window,
                 cx,
             );
+            use crate::models::{
+                AuthConfig, BodyConfig, HttpMethod, RequestDefinition, RequestFile, RequestMeta,
+                ScriptConfig,
+            };
+            let now = chrono::Utc::now();
+            view.shell.insert_request_at_root(
+                None,
+                &RequestFile {
+                    meta: RequestMeta {
+                        request_id,
+                        name: "Unknown".into(),
+                        description: None,
+                        created_at: now,
+                        updated_at: now,
+                    },
+                    request: RequestDefinition {
+                        method: HttpMethod::Get,
+                        url: String::new(),
+                        headers: vec![],
+                        query_params: vec![],
+                    },
+                    auth: AuthConfig::None,
+                    body: BodyConfig::None,
+                    scripts: ScriptConfig::default(),
+                    file_path: None,
+                },
+            );
             view.shell
                 .workspace_tree
                 .set_selected_request(Some(other_request_id));

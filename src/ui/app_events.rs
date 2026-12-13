@@ -115,7 +115,11 @@ impl BeamView {
                     }
                     self.shell.apply_event(&event);
                     if self.pending_request_creations.remove(command_id) {
-                        self.select_request(request.meta.request_id, window, cx);
+                        if let Err(error) = self.select_request(request.meta.request_id, window, cx)
+                        {
+                            window.push_notification(error, cx);
+                            continue;
+                        }
                         self.commit_request_selection(window, cx);
                         selected_request_to_persist = Some(request.meta.request_id);
                     }

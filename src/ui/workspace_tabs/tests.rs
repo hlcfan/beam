@@ -1217,6 +1217,7 @@ fn the_loading_animation_does_not_render_the_beam_view(cx: &mut TestAppContext) 
         fixture
             .view
             .update(cx, |view, cx| view.select_request(last, window, cx))
+            .expect("select request")
     });
     draw(cx);
     fixture.view.update(cx, |view, cx| {
@@ -1456,6 +1457,7 @@ fn fixture_with_selected_request(cx: &mut TestAppContext) -> (Fixture, &mut Visu
         fixture
             .view
             .update(cx, |view, cx| view.select_request(first, window, cx))
+            .expect("select request")
     });
     draw(cx);
     while fixture.commands.try_recv().is_ok() {}
@@ -1667,6 +1669,7 @@ fn graphql_variables_resize_format_and_survive_request_switch(cx: &mut TestAppCo
         fixture
             .view
             .update(cx, |view, cx| view.select_request(other, window, cx))
+            .expect("select request")
     });
     assert_eq!(save_request_count(&fixture), 1);
     advance_clock_ms(cx, 400);
@@ -1679,6 +1682,7 @@ fn graphql_variables_resize_format_and_survive_request_switch(cx: &mut TestAppCo
         fixture
             .view
             .update(cx, |view, cx| view.select_request(first, window, cx))
+            .expect("select request")
     });
     draw(cx);
     assert_eq!(
@@ -1876,4 +1880,63 @@ fn graphql_selection_uses_post_and_get_keeps_the_saved_body(cx: &mut TestAppCont
             assert!(curl.contains("query { name }"));
         })
     });
+}
+
+#[gpui_kit::test]
+fn failed_save_blocks_tree_send_and_preserves_history_for_retry(cx: &mut TestAppContext) {
+    use crate::ui::tree::RequestViewHistoryDirection;
+    let (fixture, cx) = fixture_with_selected_request(cx);
+    let (tx, rx) = sync_channel(1);
+    tx.try_send(AppCommand::Flush {
+        command_id: "busy".into(),
+    })
+    .expect("fill queue");
+    let current = cx.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            let current = view
+                .shell
+                .workspace_tree
+                .selected_request_id()
+                .expect("selected");
+            let other = *view
+                .shell
+                .shared_store
+                .requests
+                .keys()
+                .find(|id| **id != current)
+                .expect("other");
+            view.select_request(other, window, cx).expect("visit other");
+            view.select_request(current, window, cx).expect("return");
+            view.app_command_tx = tx;
+            view.request.url = "http://127.0.0.1:1/edited".into();
+            view.schedule_request_save(cx);
+            assert_eq!(view.send_button_state_for_view(), SendButtonState::Ready);
+            view.send_request_from_tree_node(other, window, cx);
+            assert!(view.request_execution_states.is_empty());
+            assert_eq!(
+                view.shell.workspace_tree.selected_request_id(),
+                Some(current)
+            );
+            assert!(view.pending_request_save_due_at.is_some());
+
+            view.navigate_request_view_history(RequestViewHistoryDirection::Prev, window, cx);
+            assert_eq!(
+                view.shell.workspace_tree.selected_request_id(),
+                Some(current)
+            );
+            assert_eq!(
+                view.request_view_histories.recent_request_ids().first(),
+                Some(&current)
+            );
+            rx.try_recv().expect("free queue");
+            view.navigate_request_view_history(RequestViewHistoryDirection::Prev, window, cx);
+            assert_eq!(view.shell.workspace_tree.selected_request_id(), Some(other));
+            current
+        })
+    });
+    let AppCommand::SaveRequest { request_file, .. } = rx.try_recv().expect("retry save") else {
+        panic!("expected a save");
+    };
+    assert_eq!(request_file.meta.request_id, current);
+    assert_eq!(request_file.request.url, "http://127.0.0.1:1/edited");
 }
