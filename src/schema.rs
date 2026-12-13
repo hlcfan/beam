@@ -14,6 +14,7 @@ pub enum SchemaKind {
     LocalState,
     AppSettings,
     WorkspacesRegistry,
+    DataLocation,
 }
 
 impl std::fmt::Display for SchemaKind {
@@ -26,6 +27,7 @@ impl std::fmt::Display for SchemaKind {
             Self::LocalState => "local_state",
             Self::AppSettings => "app_settings",
             Self::WorkspacesRegistry => "workspaces_registry",
+            Self::DataLocation => "data_location",
         };
         write!(f, "{value}")
     }

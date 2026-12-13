@@ -480,6 +480,24 @@ impl Default for LocalStateFile {
     }
 }
 
+/// `data-location.toml` in the OS config folder. Records a custom data root.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DataLocationFile {
+    pub schema_version: u32,
+    pub data_root: PathBuf,
+    pub updated_at: DateTime<Utc>,
+}
+
+impl DataLocationFile {
+    pub fn new(data_root: PathBuf) -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION_V1,
+            data_root,
+            updated_at: Utc::now(),
+        }
+    }
+}
+
 impl Default for AppSettingsFile {
     fn default() -> Self {
         Self {
