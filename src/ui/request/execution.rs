@@ -1074,6 +1074,9 @@ pub(in crate::ui) fn resolve_request_variables(
     mut request: RequestAuthoringState,
     environment_variables: &[EnvironmentVariable],
 ) -> RequestAuthoringState {
+    if !super::body::uses_request_body(request.method) {
+        request.body = BodyConfig::None;
+    }
     let resolved_env = build_enabled_environment_lookup(environment_variables);
     let dynamic = DynamicVariableContext::new();
     request.url = resolve_template_variables(&request.url, &resolved_env, &dynamic);
@@ -1430,6 +1433,27 @@ fn graphql_payload_sends_variables_as_an_object_and_omits_blank_variables() {
             serde_json::from_str::<serde_json::Value>(&graphql_payload(query, variables))
                 .expect("payload"),
             serde_json::json!({"query":query})
+        );
+    }
+}
+
+#[test]
+fn get_omits_every_body_format_without_changing_the_draft() {
+    use crate::ui::request::body::{body_from_format, supported_body_formats};
+    for format in supported_body_formats() {
+        let mut draft = RequestAuthoringState {
+            method: HttpMethod::Get,
+            body: body_from_format(format, "name=value".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            resolve_request_variables(draft.clone(), &[]).body,
+            BodyConfig::None
+        );
+        draft.method = HttpMethod::Post;
+        assert_eq!(
+            resolve_request_variables(draft.clone(), &[]).body,
+            draft.body
         );
     }
 }

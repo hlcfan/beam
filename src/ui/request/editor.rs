@@ -1,4 +1,5 @@
 use super::super::*;
+use super::body::uses_request_body;
 
 pub(in crate::ui) const BODY_EDITOR_CACHE_CAP: usize = 32;
 pub(in crate::ui) const URL_EDITOR_CACHE_CAP: usize = 32;
@@ -67,7 +68,11 @@ impl BeamView {
         }
     }
 
-    pub(in crate::ui) fn render_method_badge(method: HttpMethod, cx: &App) -> Div {
+    pub(in crate::ui) fn render_method_badge(
+        method: HttpMethod,
+        label: &'static str,
+        cx: &App,
+    ) -> Div {
         let (badge_bg, badge_text) = Self::method_badge_colors(method, cx);
         div()
             .px_1()
@@ -77,7 +82,7 @@ impl BeamView {
             .text_xs()
             .font_semibold()
             .text_color(badge_text)
-            .child(format!("{method:?}").to_uppercase())
+            .child(label)
     }
 
     pub(in crate::ui) fn set_request_body_format(
@@ -86,6 +91,9 @@ impl BeamView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if format == RequestBodyFormat::Graphql {
+            self.request.method = HttpMethod::Post;
+        }
         if body_format_from_config(&self.request.body) != format {
             let current_text = match &self.request.body {
                 BodyConfig::Graphql {
@@ -632,7 +640,7 @@ impl BeamView {
     ) -> AnyElement {
         match self.request.active_tab {
             RequestTab::Body => {
-                if self.request.method == HttpMethod::Get {
+                if !uses_request_body(self.request.method) {
                     return v_flex()
                         .h_full()
                         .w_full()

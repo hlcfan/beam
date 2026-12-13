@@ -1746,3 +1746,80 @@ fn graphql_compact_pane_toggles_and_invalid_variables_block_send(cx: &mut TestAp
         })
     });
 }
+
+#[gpui_kit::test]
+fn graphql_selection_uses_post_and_get_keeps_the_saved_body(cx: &mut TestAppContext) {
+    use crate::ui::RequestBodyFormat;
+    use crate::ui::request::execution::resolve_request_variables;
+
+    let (fixture, cx) = fixture_with_selected_request(cx);
+    let id = cx.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            let id = view
+                .shell
+                .workspace_tree
+                .selected_request_id()
+                .expect("selected");
+            assert_eq!(view.request.method, HttpMethod::Get);
+            view.set_request_body_format(RequestBodyFormat::Graphql, window, cx);
+            assert_eq!(view.request.method, HttpMethod::Post);
+            assert_eq!(
+                view.tree_method_label(id, None),
+                Some((HttpMethod::Post, "GQL"))
+            );
+            view.request_body_editor.update(cx, |editor, cx| {
+                editor.replace_all("query { name }", window, cx)
+            });
+            view.graphql
+                .editor
+                .as_ref()
+                .expect("variables")
+                .update(cx, |editor, cx| editor.replace_all("[invalid", window, cx));
+            id
+        })
+    });
+    draw(cx);
+    advance_clock_ms(cx, 400);
+    cx.update(|window, cx| {
+        fixture.view.update(cx, |view, cx| {
+            assert!(
+                view.build_curl_for_request(id)
+                    .expect("curl")
+                    .contains("--data-raw")
+            );
+            view.request.method = HttpMethod::Get;
+            view.request
+                .query_params
+                .push(crate::models::QueryParamField {
+                    name: "page".into(),
+                    value: "2".into(),
+                    enabled: true,
+                    description: None,
+                });
+            assert_eq!(view.send_button_state_for_view(), SendButtonState::Ready);
+            assert_eq!(
+                view.tree_method_label(id, None),
+                Some((HttpMethod::Get, "GET"))
+            );
+            let snapshot = resolve_request_variables(view.request.clone(), &[]);
+            assert_eq!(snapshot.body, BodyConfig::None);
+            assert_eq!(snapshot.query_params.last().expect("param").value, "2");
+            assert_eq!(
+                view.build_curl_for_request(id).expect("curl"),
+                "curl -X GET 'https://example.com?page=2'"
+            );
+            view.set_request_body_format(RequestBodyFormat::Graphql, window, cx);
+            assert_eq!(view.request.method, HttpMethod::Post);
+            assert_eq!(
+                view.request.body,
+                BodyConfig::Graphql {
+                    query: "query { name }".into(),
+                    variables_json: Some("[invalid".into())
+                }
+            );
+            let curl = view.build_curl_for_request(id).expect("curl");
+            assert!(curl.starts_with("curl -X POST "));
+            assert!(curl.contains("query { name }"));
+        })
+    });
+}

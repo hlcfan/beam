@@ -339,6 +339,7 @@ mod tests {
             assert!(variable_count(invalid).is_err(), "{invalid}");
         }
         let request = RequestAuthoringState {
+            method: crate::models::HttpMethod::Post,
             body: BodyConfig::Graphql {
                 query: "query($id:Int!){user(id:$id){name}}".into(),
                 variables_json: Some(r#"{"id":{{user_id}}}"#.into()),

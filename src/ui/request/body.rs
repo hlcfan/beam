@@ -1,4 +1,4 @@
-use crate::models::{BodyConfig, BodyFormatKind, QueryParamField};
+use crate::models::{BodyConfig, BodyFormatKind, HttpMethod, QueryParamField};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::ui) enum RequestBodyFormat {
@@ -14,6 +14,10 @@ pub(in crate::ui) enum RequestBodyFormat {
 pub(in crate::ui) enum BodyFormatHint<'a> {
     FromConfig(&'a BodyConfig),
     FromContentType(Option<&'a str>),
+}
+
+pub(in crate::ui) fn uses_request_body(method: HttpMethod) -> bool {
+    method != HttpMethod::Get
 }
 
 pub(in crate::ui) fn body_editor_text(body: &BodyConfig) -> String {

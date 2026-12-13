@@ -44,17 +44,11 @@ impl BeamView {
                     .text_color(cx.theme().muted_foreground),
             );
         }
-        let request_row_method = if row.kind == TreeNodeKind::Request {
-            self.shell
-                .request_pane_data
-                .get(&row.id)
-                .map(|pane_data| pane_data.method)
-                .or_else(|| node.as_ref().and_then(|n| n.request_method))
-        } else {
-            None
-        };
-        if let Some(method) = request_row_method {
-            row_content = row_content.child(Self::render_method_badge(method, cx));
+        if row.kind == TreeNodeKind::Request {
+            let fallback = node.as_ref().and_then(|node| node.request_method);
+            if let Some((method, label)) = self.tree_method_label(row.id, fallback) {
+                row_content = row_content.child(Self::render_method_badge(method, label, cx));
+            }
         }
         let tooltip_label = label.clone();
         row_content = row_content.child(
@@ -310,6 +304,27 @@ impl BeamView {
         }
 
         body.into_any_element()
+    }
+
+    pub(in crate::ui) fn tree_method_label(
+        &self,
+        id: Ulid,
+        fallback: Option<HttpMethod>,
+    ) -> Option<(HttpMethod, &'static str)> {
+        let (method, body) = if self.shell.workspace_tree.selected_request_id() == Some(id) {
+            (self.request.method, &self.request.body)
+        } else if let Some(pane) = self.shell.request_pane_data.get(&id) {
+            (pane.method, &pane.body)
+        } else {
+            let method = fallback?;
+            return Some((method, Self::method_label(method)));
+        };
+        let label = if method == HttpMethod::Post && matches!(body, BodyConfig::Graphql { .. }) {
+            "GQL"
+        } else {
+            Self::method_label(method)
+        };
+        Some((method, label))
     }
 
     pub(in crate::ui) fn build_tree_row_context_menu(

@@ -113,10 +113,28 @@ impl BeamView {
     }
 
     pub(in crate::ui) fn build_curl_for_request(&self, request_id: Ulid) -> Option<String> {
-        let pane = self.shell.request_pane_data.get(&request_id)?;
-        let mut url = pane.url.clone();
-        let query_pairs: Vec<String> = pane
-            .query_params
+        // The selected request may have edits waiting for autosave.
+        let (method, mut url, params, headers, body) =
+            if self.shell.workspace_tree.selected_request_id() == Some(request_id) {
+                let request = &self.request;
+                (
+                    request.method,
+                    request.url.clone(),
+                    &request.query_params,
+                    &request.headers,
+                    &request.body,
+                )
+            } else {
+                let pane = self.shell.request_pane_data.get(&request_id)?;
+                (
+                    pane.method,
+                    pane.url.clone(),
+                    &pane.query_params,
+                    &pane.headers,
+                    &pane.body,
+                )
+            };
+        let query_pairs: Vec<String> = params
             .iter()
             .filter(|param| param.enabled && !param.name.trim().is_empty())
             .map(|param| format!("{}={}", param.name.trim(), param.value.trim()))
@@ -130,12 +148,11 @@ impl BeamView {
         let mut parts = vec![
             "curl".to_string(),
             "-X".to_string(),
-            format!("{:?}", pane.method).to_uppercase(),
+            Self::method_label(method).to_owned(),
             Self::quote_shell_arg(&url),
         ];
 
-        for header in pane
-            .headers
+        for header in headers
             .iter()
             .filter(|header| header.enabled && !header.name.trim().is_empty())
         {
@@ -147,7 +164,11 @@ impl BeamView {
             )));
         }
 
-        let body_payload = match &pane.body {
+        if !super::body::uses_request_body(method) {
+            return Some(parts.join(" "));
+        }
+
+        let body_payload = match body {
             BodyConfig::None => None,
             BodyConfig::Raw { text, .. } | BodyConfig::Json { text } | BodyConfig::Xml { text } => {
                 (!text.is_empty()).then_some(text.clone())
