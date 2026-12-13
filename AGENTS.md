@@ -101,6 +101,12 @@ For the variable naming, dont mention `legacy` and `compatible`, treat it as neu
 
 // TODO
 
+### Commit Messages
+
+- A simple change gets a one-line subject and no body.
+- A complex change gets a subject and a short body that says why: the problem it fixes or the reason for the approach.
+- Leave out what the diff already shows, such as function names, field names, and the order of steps.
+
 ### Common Patterns
 
 #### Debounced Saves
