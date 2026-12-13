@@ -20,6 +20,15 @@ pub(in crate::ui) struct Layout {
     split: Entity<ResizableState>,
 }
 
+pub(in crate::ui) fn register_highlights() {
+    // GPUI Kit includes the GraphQL grammar without a highlight query.
+    let registry = gpui_kit::component::highlighter::LanguageRegistry::singleton();
+    if let Some(mut config) = registry.language("graphql") {
+        config.highlights = include_str!("graphql/highlights.scm").into();
+        registry.register("graphql", &config);
+    }
+}
+
 pub(in crate::ui) fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("ctrl-shift-v", FocusGraphqlVariables, Some("GraphqlBody")),
@@ -320,5 +329,59 @@ mod tests {
         };
         assert_eq!(variable_count(&text).expect("resolved JSON"), 1);
         assert_eq!(text, r#"{"id":42}"#);
+    }
+
+    #[test]
+    fn graphql_query_uses_theme_syntax_colors() {
+        use gpui_kit::base::input::Rope;
+        use gpui_kit::component::highlighter::{HighlightTheme, SyntaxHighlighter};
+
+        super::register_highlights();
+        let query = r#"query FindUser($id: ID!) {
+          user(id: $id, limit: 5, search: "Ada") @include(if: true) {
+            ...Details
+          }
+        }
+        # Profile
+        fragment Details on User { name }"#;
+        let body = BodyConfig::Graphql {
+            query: query.into(),
+            variables_json: None,
+        };
+        let mut highlighter = SyntaxHighlighter::new(super::body_editor_language(&body));
+        assert_eq!(highlighter.language().as_ref(), "graphql");
+        assert!(highlighter.update(None, &Rope::from(query), None));
+        for theme in [
+            HighlightTheme::default_light(),
+            HighlightTheme::default_dark(),
+        ] {
+            let styles = highlighter.styles(&(0..query.len()), theme.as_ref());
+            for (token, capture) in [
+                ("query", "keyword"),
+                ("FindUser", "function"),
+                ("$id", "variable.special"),
+                ("ID", "type"),
+                ("user", "property"),
+                ("limit", "attribute"),
+                ("5", "number"),
+                ("\"Ada\"", "string"),
+                ("true", "boolean"),
+                ("# Profile", "comment"),
+                ("fragment", "keyword"),
+                ("Details", "function"),
+            ] {
+                let offset = query.find(token).expect("token in query");
+                let (_, style) = styles
+                    .iter()
+                    .find(|(range, _)| range.contains(&offset))
+                    .expect("token style");
+                let expected = theme
+                    .style
+                    .syntax
+                    .style(capture)
+                    .unwrap_or_else(|| panic!("missing {capture}"));
+                assert_eq!(style, &expected, "{token}");
+            }
+        }
     }
 }

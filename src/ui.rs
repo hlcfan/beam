@@ -139,6 +139,7 @@ pub fn run_app(
             state.theme.font_size,
             cx,
         );
+        request::graphql::register_highlights();
         request::graphql::bind_keys(cx);
         cx.bind_keys([
             KeyBinding::new("up", SelectPreviousPaletteItem, Some("CommandPalette")),
