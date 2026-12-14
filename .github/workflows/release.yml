@@ -315,9 +315,6 @@ jobs:
           pattern: release-*
           merge-multiple: true
 
-      - name: Include release installer
-        run: cp scripts/install.sh dist/install.sh
-
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v3
         with:
