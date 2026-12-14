@@ -90,7 +90,7 @@ impl SettingsDialogView {
             .child(folder_row(
                 "settings-local-data-folder-path",
                 "Local data folder",
-                "Request history, response cache and app settings. Stays on this computer.",
+                "Request history, response cache and app settings.",
                 &data_root.paths.local_root,
                 h_flex().child(open_folder_button(
                     "settings-open-local-data-folder",
