@@ -1,6 +1,6 @@
 use super::{DataFolderChoice, SettingsDialogView, SettingsSection};
 use crate::app_shell::{AppShellState, DataSyncRuntime};
-use crate::data_location::{DataRootSource, ResolvedDataRoot, TargetKind};
+use crate::data_location::{DataFolder, DataRootSource, ResolvedDataRoot, TargetKind};
 use crate::models::UpdateChannel;
 use crate::paths::{BeamPaths, DataRootPaths};
 use crate::ui::BeamView;
@@ -205,25 +205,29 @@ fn picking_a_data_folder_asks_for_confirmation_or_explains_why_not(cx: &mut Test
     let current = use_data_root(&settings, directory.path(), cx);
 
     settings.update(cx, |settings, cx| {
-        settings.choose_data_folder(current.join("nested"), cx)
+        settings.choose_data_folder(DataFolder::Data, current.join("nested"), cx)
     });
     settings.read_with(cx, |settings, _| {
         assert_eq!(settings.data_folder_choice, None);
         assert_eq!(
-            settings.data_folder_pick_error.as_deref(),
-            Some("Choose a folder outside the current data folder.")
+            settings.data_folder_pick_error,
+            Some((
+                DataFolder::Data,
+                "Choose a folder outside the current data folder.".into()
+            ))
         );
     });
 
     let target = directory.path().join("synced");
     settings.update(cx, |settings, cx| {
-        settings.choose_data_folder(target.clone(), cx)
+        settings.choose_data_folder(DataFolder::Data, target.clone(), cx)
     });
     settings.read_with(cx, |settings, _| {
         assert_eq!(settings.data_folder_pick_error, None);
         assert_eq!(
             settings.data_folder_choice,
             Some(DataFolderChoice {
+                folder: DataFolder::Data,
                 target: target.clone(),
                 kind: TargetKind::Empty,
             })
@@ -231,6 +235,48 @@ fn picking_a_data_folder_asks_for_confirmation_or_explains_why_not(cx: &mut Test
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
     cx.update(|window, _| {
+        assert!(find(window, &[], &"settings-data-folder-confirmation".into()).is_some());
+        assert!(find(window, &[], &"settings-move-data-folder".into()).is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn picking_a_local_data_folder_asks_for_confirmation_or_explains_why_not(cx: &mut TestAppContext) {
+    let (settings, directory, cx) = fixture(cx);
+    let current = use_data_root(&settings, directory.path(), cx);
+
+    settings.update(cx, |settings, cx| {
+        settings.choose_data_folder(DataFolder::Local, current.join("local"), cx)
+    });
+    settings.read_with(cx, |settings, _| {
+        assert_eq!(settings.data_folder_choice, None);
+        assert_eq!(
+            settings.data_folder_pick_error,
+            Some((
+                DataFolder::Local,
+                "Choose a folder outside the data folder.".into()
+            ))
+        );
+    });
+
+    let target = directory.path().join("fast-disk");
+    settings.update(cx, |settings, cx| {
+        settings.choose_data_folder(DataFolder::Local, target.clone(), cx)
+    });
+    settings.read_with(cx, |settings, _| {
+        assert_eq!(settings.data_folder_pick_error, None);
+        assert_eq!(
+            settings.data_folder_choice,
+            Some(DataFolderChoice {
+                folder: DataFolder::Local,
+                target: target.clone(),
+                kind: TargetKind::Empty,
+            })
+        );
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    cx.update(|window, _| {
+        assert!(find(window, &[], &"settings-change-local-data-folder".into()).is_some());
         assert!(find(window, &[], &"settings-data-folder-confirmation".into()).is_some());
         assert!(find(window, &[], &"settings-move-data-folder".into()).is_some());
     });

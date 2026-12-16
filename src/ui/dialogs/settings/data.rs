@@ -8,95 +8,51 @@ use std::path::Path;
 /// A picked folder waiting for the user to confirm the switch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct DataFolderChoice {
+    pub(super) folder: DataFolder,
     pub(super) target: PathBuf,
     pub(super) kind: TargetKind,
+}
+
+/// Element ids for one movable folder's row.
+struct FolderIds {
+    path: &'static str,
+    open: &'static str,
+    change: &'static str,
+    /// The "Use default folder" button. Only the data folder has one.
+    reset: Option<&'static str>,
 }
 
 impl SettingsDialogView {
     pub(super) fn render_data_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let data_root = &self.data_root;
-        let portable = data_root.source == DataRootSource::Portable;
-        let (working, restart_error) = {
+        let (changing, restart_error) = {
             let beam_view = self.beam_view.read(cx);
             (
-                beam_view.data_folder_change_pending().is_some(),
-                beam_view.data_folder_error.clone().map(|(_, error)| error),
+                beam_view.data_folder_change_pending(),
+                beam_view.data_folder_error.clone(),
             )
         };
-        let error = self.data_folder_pick_error.clone().or(restart_error);
-        let change_blocked = portable || working || self.data_folder_choice.is_some();
-
-        let data_actions = h_flex()
-            .gap_2()
-            .child(open_folder_button(
-                "settings-open-data-folder",
-                &data_root.paths.root,
-            ))
-            .child(
-                Button::new("settings-change-data-folder")
-                    .outline()
-                    .cursor_pointer()
-                    .label("Change…")
-                    .disabled(change_blocked)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.pick_data_folder(window, cx);
-                    })),
-            );
 
         v_flex()
             .w_full()
             .min_w_0()
             .gap_4()
-            .child(
-                folder_row(
-                    "settings-data-folder-path",
-                    "Data folder",
-                    "Workspaces, requests and environments.",
-                    &data_root.paths.root,
-                    data_actions,
+            .when(data_root.source == DataRootSource::Portable, |panel| {
+                panel.child(muted_note(
+                    "Beam is running in portable mode. Data is stored next to the app.",
                     cx,
-                )
-                .when(portable, |row| {
-                    row.child(muted_note(
-                        "Beam is running in portable mode. Data is stored next to the app.",
-                        cx,
-                    ))
-                })
-                .when(data_root.source == DataRootSource::Custom, |row| {
-                    row.child(
-                        h_flex().child(
-                            Button::new("settings-reset-data-folder")
-                                .ghost()
-                                .small()
-                                .cursor_pointer()
-                                .label("Use default folder")
-                                .disabled(change_blocked)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let default_root = this.data_root.default_root.clone();
-                                    this.choose_data_folder(default_root, cx);
-                                })),
-                        ),
-                    )
-                }),
-            )
-            .when_some(self.data_folder_choice.clone(), |panel, choice| {
-                panel.child(self.render_data_folder_confirmation(choice, working, cx))
+                ))
             })
-            .when(working, |panel| {
-                panel.child(muted_note("Saving changes and restarting…", cx))
-            })
-            .when_some(error, |panel, error| {
-                panel.child(div().text_sm().text_color(cx.theme().danger).child(error))
-            })
-            .child(folder_row(
-                "settings-local-data-folder-path",
-                "Local data folder",
-                "Request history, response cache and app settings.",
-                &data_root.paths.local_root,
-                h_flex().child(open_folder_button(
-                    "settings-open-local-data-folder",
-                    &data_root.paths.local_root,
-                )),
+            .child(self.render_movable_folder(
+                DataFolder::Data,
+                changing,
+                restart_error.as_ref(),
+                cx,
+            ))
+            .child(self.render_movable_folder(
+                DataFolder::Local,
+                changing,
+                restart_error.as_ref(),
                 cx,
             ))
             .child(folder_row(
@@ -113,24 +69,133 @@ impl SettingsDialogView {
             .into_any_element()
     }
 
+    /// The row for `folder`, followed by its confirmation, progress and error.
+    fn render_movable_folder(
+        &self,
+        folder: DataFolder,
+        changing: Option<DataFolder>,
+        restart_error: Option<&(DataFolder, String)>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let (title, description, ids) = match folder {
+            DataFolder::Data => (
+                "Data folder",
+                "Workspaces, requests and environments.",
+                FolderIds {
+                    path: "settings-data-folder-path",
+                    open: "settings-open-data-folder",
+                    change: "settings-change-data-folder",
+                    reset: Some("settings-reset-data-folder"),
+                },
+            ),
+            DataFolder::Local => (
+                "Local data folder",
+                "Request history, response cache and app settings.",
+                FolderIds {
+                    path: "settings-local-data-folder-path",
+                    open: "settings-open-local-data-folder",
+                    change: "settings-change-local-data-folder",
+                    reset: None,
+                },
+            ),
+        };
+        let root = self.data_root.root(folder);
+        let source = self.data_root.source_of(folder);
+        let working = changing == Some(folder);
+        let change_blocked = source == DataRootSource::Portable
+            || changing.is_some()
+            || self.data_folder_choice.is_some();
+        let choice = self
+            .data_folder_choice
+            .clone()
+            .filter(|choice| choice.folder == folder);
+        let error = [self.data_folder_pick_error.as_ref(), restart_error]
+            .into_iter()
+            .flatten()
+            .find(|(error_folder, _)| *error_folder == folder)
+            .map(|(_, error)| error.clone());
+
+        let actions = h_flex()
+            .gap_2()
+            .child(open_folder_button(ids.open, root))
+            .child(
+                Button::new(ids.change)
+                    .outline()
+                    .cursor_pointer()
+                    .label("Change…")
+                    .disabled(change_blocked)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.pick_data_folder(folder, window, cx);
+                    })),
+            );
+
+        v_flex()
+            .w_full()
+            .min_w_0()
+            .gap_2()
+            .child(
+                folder_row(ids.path, title, description, root, actions, cx).when_some(
+                    ids.reset.filter(|_| source == DataRootSource::Custom),
+                    |row, reset| {
+                        row.child(
+                            h_flex().child(
+                                Button::new(reset)
+                                    .ghost()
+                                    .small()
+                                    .cursor_pointer()
+                                    .label("Use default folder")
+                                    .disabled(change_blocked)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let default_root =
+                                            this.data_root.default_of(folder).to_path_buf();
+                                        this.choose_data_folder(folder, default_root, cx);
+                                    })),
+                            ),
+                        )
+                    },
+                ),
+            )
+            .when_some(choice, |section, choice| {
+                section.child(self.render_data_folder_confirmation(choice, working, cx))
+            })
+            .when(working, |section| {
+                section.child(muted_note("Saving changes and restarting…", cx))
+            })
+            .when_some(error, |section, error| {
+                section.child(div().text_sm().text_color(cx.theme().danger).child(error))
+            })
+    }
+
     fn render_data_folder_confirmation(
         &self,
         choice: DataFolderChoice,
         working: bool,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let current = self.data_root.paths.root.display().to_string();
-        let (title, body) = match choice.kind {
-            TargetKind::ExistingData => (
+        let current = self.data_root.root(choice.folder).display().to_string();
+        let (title, body) = match (choice.folder, choice.kind) {
+            (DataFolder::Data, TargetKind::ExistingData) => (
                 "Switch to the Beam data in this folder?",
                 format!(
                     "Beam restarts and opens the workspaces stored there. Your current data stays in {current}."
                 ),
             ),
-            _ => (
+            (DataFolder::Data, _) => (
                 "Move your data to this folder?",
                 format!(
                     "Beam copies your workspaces there and restarts. The current folder stays at {current}; delete it yourself when you no longer need it."
+                ),
+            ),
+            (DataFolder::Local, TargetKind::ExistingData) => (
+                "Switch to the local data in this folder?",
+                format!(
+                    "Beam restarts and uses the history, response cache and app settings stored there. Your current local data stays in {current}."
+                ),
+            ),
+            (DataFolder::Local, _) => (
+                "Move your local data to this folder?",
+                format!(
+                    "Beam copies your history, response cache and app settings there and restarts. The current folder stays at {current}; delete it yourself when you no longer need it."
                 ),
             ),
         };
@@ -145,6 +210,7 @@ impl SettingsDialogView {
                     cx.notify();
                 })),
         );
+        let folder = choice.folder;
         let confirm = |id: &'static str, label: &'static str, change: DataRootChange| {
             let target = choice.target.clone();
             Button::new(id)
@@ -154,7 +220,7 @@ impl SettingsDialogView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let target = target.clone();
                     this.beam_view.update(cx, |beam, cx| {
-                        beam.change_data_root(DataFolder::Data, target, change, cx);
+                        beam.change_data_root(folder, target, change, cx);
                     });
                 }))
         };
@@ -217,7 +283,12 @@ impl SettingsDialogView {
             .test_support()
     }
 
-    fn pick_data_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn pick_data_folder(
+        &mut self,
+        folder: DataFolder,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let picked = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -231,24 +302,37 @@ impl SettingsDialogView {
             let Some(target) = paths.into_iter().next() else {
                 return;
             };
-            this.update(cx, |this, cx| this.choose_data_folder(target, cx))
+            this.update(cx, |this, cx| this.choose_data_folder(folder, target, cx))
                 .ok();
         })
         .detach();
     }
 
-    /// Checks `target` and, when it can be used, asks the user to confirm.
-    pub(super) fn choose_data_folder(&mut self, target: PathBuf, cx: &mut Context<Self>) {
+    /// Checks `target` for `folder` and, when it can be used, asks the user to
+    /// confirm.
+    pub(super) fn choose_data_folder(
+        &mut self,
+        folder: DataFolder,
+        target: PathBuf,
+        cx: &mut Context<Self>,
+    ) {
         self.data_folder_choice = None;
         self.data_folder_pick_error = None;
         self.beam_view
             .update(cx, |beam, _| beam.data_folder_error = None);
-        match classify_target(&self.data_root, DataFolder::Data, &target) {
+        match classify_target(&self.data_root, folder, &target) {
             Ok(TargetKind::Current) => {
-                self.data_folder_pick_error = Some("Beam already uses this folder.".into());
+                self.data_folder_pick_error =
+                    Some((folder, "Beam already uses this folder.".into()));
             }
-            Ok(kind) => self.data_folder_choice = Some(DataFolderChoice { target, kind }),
-            Err(error) => self.data_folder_pick_error = Some(error),
+            Ok(kind) => {
+                self.data_folder_choice = Some(DataFolderChoice {
+                    folder,
+                    target,
+                    kind,
+                })
+            }
+            Err(error) => self.data_folder_pick_error = Some((folder, error)),
         }
         cx.notify();
     }
