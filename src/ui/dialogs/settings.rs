@@ -1,5 +1,5 @@
 use super::super::*;
-use crate::data_location::{self, ResolvedDataRoot};
+use crate::data_location::{self, DataFolder, ResolvedDataRoot};
 use crate::models::UpdateChannel;
 use crate::ui::update::{AppUpdater, UpdatePhase};
 use data::DataFolderChoice;
@@ -33,7 +33,8 @@ pub(in crate::ui) struct SettingsDialogView {
     update_channel_select: Entity<SelectState<Vec<SharedString>>>,
     data_root: ResolvedDataRoot,
     data_folder_choice: Option<DataFolderChoice>,
-    data_folder_pick_error: Option<String>,
+    /// Why the last picked folder cannot be used, shown under that folder.
+    data_folder_pick_error: Option<(DataFolder, String)>,
     _subscriptions: Vec<Subscription>,
 }
 

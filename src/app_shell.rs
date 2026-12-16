@@ -12,7 +12,7 @@ use chrono::Utc;
 use gpui_kit::{Pixels, Point, point, px};
 use ulid::Ulid;
 
-use crate::data_location::{self, DataRootChange};
+use crate::data_location::{self, DataFolder, DataRootChange};
 use crate::error::{BeamError, Result};
 use crate::importers::ImportPlan;
 use crate::models::{
@@ -1684,10 +1684,11 @@ pub enum AppCommand {
         job: ImportJob,
         command_id: String,
     },
-    /// Records a new data root for the next launch; `Move` copies the data first.
-    /// `save_first` is saved to the current root before anything changes, and a
-    /// failed save leaves the data root as it is.
+    /// Records a new data root or local root for the next launch; `Move` copies
+    /// the data first. `save_first` is saved to the current data root before
+    /// anything changes, and a failed save leaves both folders as they are.
     ChangeDataRoot {
+        folder: DataFolder,
         target: PathBuf,
         change: DataRootChange,
         save_first: Option<Box<RequestFile>>,
@@ -2207,6 +2208,7 @@ fn handle_command<B: StorageIoBackend>(
     match command {
         AppCommand::Flush { .. } => Ok(vec![]),
         AppCommand::ChangeDataRoot {
+            folder,
             target,
             change,
             save_first,
@@ -2223,7 +2225,7 @@ fn handle_command<B: StorageIoBackend>(
                     command_id,
                 });
             }
-            data_location::apply_change(data_location::active(), &target, change)?;
+            data_location::apply_change(data_location::active(), folder, &target, change)?;
             Ok(events)
         }
         AppCommand::CreateEnvironment { name, command_id } => {

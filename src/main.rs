@@ -86,9 +86,9 @@ fn main() {
             state,
             mut messages,
         } => {
-            if let Some(warning) = &resolved_data_root.warning {
+            for (index, warning) in resolved_data_root.warnings.iter().enumerate() {
                 messages.insert(
-                    0,
+                    index,
                     StartupMessage {
                         severity: StartupMessageSeverity::Warning,
                         text: warning.clone(),

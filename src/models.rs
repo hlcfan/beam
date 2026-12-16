@@ -480,19 +480,24 @@ impl Default for LocalStateFile {
     }
 }
 
-/// `data-location.toml` in the OS config folder. Records a custom data root.
+/// `data-location.toml` in the OS config folder. Records a custom data root,
+/// local root, or both. A missing field means that folder uses its default.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DataLocationFile {
     pub schema_version: u32,
-    pub data_root: PathBuf,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_root: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_root: Option<PathBuf>,
     pub updated_at: DateTime<Utc>,
 }
 
 impl DataLocationFile {
-    pub fn new(data_root: PathBuf) -> Self {
+    pub fn new(data_root: Option<PathBuf>, local_root: Option<PathBuf>) -> Self {
         Self {
             schema_version: SCHEMA_VERSION_V1,
             data_root,
+            local_root,
             updated_at: Utc::now(),
         }
     }
