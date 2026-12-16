@@ -1,12 +1,12 @@
 use super::update::UpdatePhase;
 use super::*;
-use crate::data_location::DataRootChange;
+use crate::data_location::{DataFolder, DataRootChange};
 
 /// What a pending restart applies, so a failure is reported where it started.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RestartReason {
     Update,
-    DataFolder,
+    DataFolder(DataFolder),
 }
 
 pub(super) struct PendingRestart {
@@ -15,24 +15,26 @@ pub(super) struct PendingRestart {
 }
 
 impl BeamView {
-    /// Moves to or switches to `target` as the data root, then restarts. The
-    /// open request is saved by the same worker command, so a failed save
-    /// leaves the data root unchanged.
+    /// Moves to or switches to `target` as the data root or local root, then
+    /// restarts. The open request is saved by the same worker command, so a
+    /// failed save leaves both folders unchanged.
     pub(super) fn change_data_root(
         &mut self,
+        folder: DataFolder,
         target: PathBuf,
         change: DataRootChange,
         cx: &mut Context<Self>,
     ) {
-        let result = self.restart_after(RestartReason::DataFolder, |save_first| {
+        let result = self.restart_after(RestartReason::DataFolder(folder), |save_first| {
             vec![AppCommand::ChangeDataRoot {
+                folder,
                 target,
                 change,
                 save_first: save_first.map(Box::new),
                 command_id: next_command_id(),
             }]
         });
-        self.data_folder_error = result.err();
+        self.data_folder_error = result.err().map(|error| (folder, error));
         cx.notify();
     }
 
@@ -73,10 +75,12 @@ impl BeamView {
         Ok(())
     }
 
-    pub(super) fn restart_pending(&self, reason: RestartReason) -> bool {
-        self.pending_restart
-            .as_ref()
-            .is_some_and(|pending| pending.reason == reason)
+    /// The folder a pending restart is changing, if any.
+    pub(super) fn data_folder_change_pending(&self) -> Option<DataFolder> {
+        match self.pending_restart.as_ref()?.reason {
+            RestartReason::DataFolder(folder) => Some(folder),
+            RestartReason::Update => None,
+        }
     }
 
     pub(super) fn handle_restart_event(&mut self, event: &AppEvent, cx: &mut Context<Self>) {
@@ -91,7 +95,7 @@ impl BeamView {
             // Only the data root command's own result counts for a data folder
             // change: an earlier command failing does not stop it from running.
             AppEvent::SyncFailed { command_id, .. }
-                if pending.reason == RestartReason::DataFolder
+                if matches!(pending.reason, RestartReason::DataFolder(_))
                     && *command_id != pending.command_id => {}
             AppEvent::SyncFailed {
                 command_id, error, ..
@@ -121,8 +125,8 @@ impl BeamView {
                 updater.error = Some(error);
                 cx.notify();
             }),
-            RestartReason::DataFolder => {
-                self.data_folder_error = Some(error);
+            RestartReason::DataFolder(folder) => {
+                self.data_folder_error = Some((folder, error));
                 cx.notify();
             }
         }

@@ -7,7 +7,6 @@ mod settings;
 mod tree;
 mod workspace;
 
-use super::restart::RestartReason;
 pub(super) use about::open_about_dialog;
 pub(super) use command_palette::{
     CommandPaletteDialogView, ConfirmPaletteItem, DismissCommandPalette, SelectNextPaletteItem,
@@ -111,9 +110,7 @@ impl BeamView {
             window.open_dialog(cx, move |dialog, _, cx| {
                 // While the data folder is copied, the app must not take edits:
                 // they would be saved to the old folder and lost on restart.
-                let closable = !beam_view
-                    .read(cx)
-                    .restart_pending(RestartReason::DataFolder);
+                let closable = beam_view.read(cx).data_folder_change_pending().is_none();
                 dialog
                     .title("Settings")
                     .w(px(920.0))

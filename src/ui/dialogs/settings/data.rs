@@ -1,6 +1,7 @@
 use super::*;
-use crate::data_location::{DataRootChange, DataRootSource, TargetKind, classify_target};
-use crate::ui::restart::RestartReason;
+use crate::data_location::{
+    DataFolder, DataRootChange, DataRootSource, TargetKind, classify_target,
+};
 use gpui_kit::base::TestSupportExt as _;
 use std::path::Path;
 
@@ -18,8 +19,8 @@ impl SettingsDialogView {
         let (working, restart_error) = {
             let beam_view = self.beam_view.read(cx);
             (
-                beam_view.restart_pending(RestartReason::DataFolder),
-                beam_view.data_folder_error.clone(),
+                beam_view.data_folder_change_pending().is_some(),
+                beam_view.data_folder_error.clone().map(|(_, error)| error),
             )
         };
         let error = self.data_folder_pick_error.clone().or(restart_error);
@@ -153,7 +154,7 @@ impl SettingsDialogView {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let target = target.clone();
                     this.beam_view.update(cx, |beam, cx| {
-                        beam.change_data_root(target, change, cx);
+                        beam.change_data_root(DataFolder::Data, target, change, cx);
                     });
                 }))
         };
@@ -242,7 +243,7 @@ impl SettingsDialogView {
         self.data_folder_pick_error = None;
         self.beam_view
             .update(cx, |beam, _| beam.data_folder_error = None);
-        match classify_target(&self.data_root.paths.root, &target) {
+        match classify_target(&self.data_root, DataFolder::Data, &target) {
             Ok(TargetKind::Current) => {
                 self.data_folder_pick_error = Some("Beam already uses this folder.".into());
             }

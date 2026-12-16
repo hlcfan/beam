@@ -168,9 +168,11 @@ fn use_data_root(
     let data_root = ResolvedDataRoot {
         paths: DataRootPaths::new(root.clone(), base.join("local"), base.join("logs")),
         source: DataRootSource::Default,
+        local_source: DataRootSource::Default,
         default_root: base.join("home").join("beam"),
+        default_local_root: base.join("home").join("beam_local"),
         location_file: Some(base.join("config").join("data-location.toml")),
-        warning: None,
+        warnings: Vec::new(),
     };
     settings.update(cx, |settings, cx| {
         settings.data_root = data_root;

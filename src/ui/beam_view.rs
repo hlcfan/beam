@@ -75,8 +75,9 @@ pub(super) struct BeamView {
     pub(super) settings_dialog_view: Option<Entity<SettingsDialogView>>,
     pub(super) updater: Entity<super::update::AppUpdater>,
     pub(super) pending_restart: Option<super::restart::PendingRestart>,
-    /// Why the last data folder change failed, shown in Settings.
-    pub(super) data_folder_error: Option<String>,
+    /// Why the last data folder or local data folder change failed, shown in
+    /// Settings under that folder.
+    pub(super) data_folder_error: Option<(crate::data_location::DataFolder, String)>,
     pub(super) key_bindings_dialog_view: Option<Entity<KeyBindingsDialogView>>,
     pub(super) import_dialog_view: Option<Entity<ImportDialogView>>,
     pub(super) command_palette_dialog_view: Option<Entity<CommandPaletteDialogView>>,
