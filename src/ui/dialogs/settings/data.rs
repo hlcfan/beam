@@ -189,7 +189,7 @@ impl SettingsDialogView {
             (DataFolder::Local, TargetKind::ExistingData) => (
                 "Switch to the local data in this folder?",
                 format!(
-                    "Beam restarts and uses the history, response cache and app settings stored there. Your current local data stays in {current}."
+                    "Beam restarts and uses the local data stored there. Your current local data stays in {current}."
                 ),
             ),
             (DataFolder::Local, _) => (
